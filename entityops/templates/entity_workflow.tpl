@@ -303,3 +303,24 @@ func WorkflowObjectFromRef(ref *generated.WorkflowObjectRef) (*Schema, string, e
 
 	return nil, "", fmt.Errorf("%w: workflow object reference %s has no object", ErrSchemaNotFound, ref.ID)
 }
+
+// WorkflowObjectFromInstance resolves a workflow instance's object schema and id
+func WorkflowObjectFromInstance(instance *generated.WorkflowInstance) (*Schema, string, error) {
+	row, err := jsonx.ToRawMap(instance)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: workflow instance %s: %w", ErrDecodeFailed, instance.ID, err)
+	}
+
+	for _, edge := range SchemaWorkflowInstance.Edges {
+		if !edge.Unique || edge.Field == "" || edge.Target == nil || !edge.Target.SchemaDescriptor.WorkflowEligible {
+			continue
+		}
+
+		objectID, err := jsonx.Decode[string](row[edge.Field])
+		if err == nil && objectID != "" {
+			return edge.Target, objectID, nil
+		}
+	}
+
+	return nil, "", fmt.Errorf("%w: workflow instance %s has no object", ErrSchemaNotFound, instance.ID)
+}
