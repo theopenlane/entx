@@ -125,5 +125,5 @@ func PrefetchLinkTargets(ctx context.Context, client *generated.Client, ownerID 
 		}
 	}
 
-	return linkTargetCacheContextKey.Set(ctx, cache), nil
+	return linkTargetCaches.Install(ctx, cache), nil
 }

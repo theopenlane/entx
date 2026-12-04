@@ -21,6 +21,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqljson"
 	"github.com/samber/lo"
 	"github.com/stoewer/go-strcase"
+	"github.com/theopenlane/entx/ctxcache"
 	"github.com/theopenlane/iam/auth"
 	"github.com/theopenlane/utils/contextx"
 
@@ -1065,18 +1066,15 @@ type lookupMatchEntry struct {
 	createdIDs []string
 }
 
-// lookupMatchCache is the ctx-carried prefetch cache for ingest lookup matches
-type lookupMatchCache map[lookupMatchKey]lookupMatchEntry
+// lookupMatchCache is the prefetch cache for ingest lookup matches
+type lookupMatchCache = map[lookupMatchKey]lookupMatchEntry
 
-// lookupMatchCacheContextKey carries the prefetch cache installed by WithLookupMatches
-var lookupMatchCacheContextKey = contextx.NewKey[lookupMatchCache]()
+// lookupMatchCaches carries the prefetch cache installed by WithLookupMatches
+var lookupMatchCaches = ctxcache.New[lookupMatchKey, lookupMatchEntry]()
 
 // WithLookupMatches installs a ctx-carried cache of one schema's ingest lookup matches by alternative and key
 func WithLookupMatches(ctx context.Context, schema *Schema, matches map[int]map[string][]json.RawMessage) context.Context {
-	cache, ok := lookupMatchCacheContextKey.Get(ctx)
-	if !ok {
-		cache = lookupMatchCache{}
-	}
+	ctx, cache := lookupMatchCaches.Ensure(ctx)
 
 	for alternative, byKey := range matches {
 		for keys, rows := range byKey {
@@ -1084,7 +1082,7 @@ func WithLookupMatches(ctx context.Context, schema *Schema, matches map[int]map[
 		}
 	}
 
-	return lookupMatchCacheContextKey.Set(ctx, cache)
+	return ctx
 }
 
 // selectIngestCandidate selects the single row an ingest write applies to from the lookup matches
@@ -1191,7 +1189,7 @@ func (s *Schema) Upsert(ctx context.Context, client *generated.Client, ownerID s
 		return "", false, false, ErrUpsertKeyMissing
 	}
 
-	cache, cacheable := lookupMatchCacheContextKey.Get(ctx)
+	cache, cacheable := lookupMatchCaches.From(ctx)
 
 	var rows []json.RawMessage
 
@@ -2278,7 +2276,7 @@ func selectCandidates(ctx context.Context, client *generated.Client, schema *Sch
 			return nil, nil
 		}
 
-		if cache, ok := linkTargetCacheContextKey.Get(ctx); ok {
+		if cache, ok := linkTargetCaches.From(ctx); ok {
 			return lookupLinkTargetCache(cache, schema.Snake, selector.KeyMatch.TargetField, values), nil
 		}
 
@@ -2299,11 +2297,11 @@ type linkTargetCacheKey struct {
 	value  string
 }
 
-// linkTargetCache is the ctx-carried prefetch cache for link target rows
-type linkTargetCache map[linkTargetCacheKey][]json.RawMessage
+// linkTargetCache is the prefetch cache for link target rows
+type linkTargetCache = map[linkTargetCacheKey][]json.RawMessage
 
-// linkTargetCacheContextKey carries the prefetch cache installed by PrefetchLinkTargets
-var linkTargetCacheContextKey = contextx.NewKey[linkTargetCache]()
+// linkTargetCaches carries the prefetch cache installed by PrefetchLinkTargets
+var linkTargetCaches = ctxcache.New[linkTargetCacheKey, []json.RawMessage]()
 
 // lookupLinkTargetCache collects the cached rows for every value, deduplicated by entity id
 func lookupLinkTargetCache(cache linkTargetCache, schemaSnake, field string, values []string) []json.RawMessage {
