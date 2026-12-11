@@ -14,7 +14,7 @@ require (
 	github.com/samber/lo v1.53.0
 	github.com/stoewer/go-strcase v1.4.0
 	github.com/stretchr/testify v1.12.1
-	github.com/theopenlane/iam v0.42.3
+	github.com/theopenlane/iam v0.43.0
 	github.com/theopenlane/oscalot v0.1.0
 	github.com/theopenlane/utils v0.7.4
 	github.com/vektah/gqlparser/v2 v2.5.64
@@ -68,7 +68,7 @@ require (
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
