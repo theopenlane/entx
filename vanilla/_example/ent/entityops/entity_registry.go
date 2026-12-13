@@ -180,6 +180,8 @@ type Schema struct {
 	MentionSpec *MentionSpec
 	// ApprovalSpec is present only when the schema explicitly declares approval fields
 	ApprovalSpec *ApprovalSpec
+	// targets are the schema's object roles
+	targets []objectTarget
 }
 
 // defaultIngestPersist returns the stock upsert-backed persistence for an ingest schema
