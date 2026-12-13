@@ -100,6 +100,9 @@ var PersonEmailAnnotationName = "OPENLANE_PERSON_EMAIL"
 // PeopleEdgeAnnotationName is the annotation name for the edge leading to the people a row stands for
 var PeopleEdgeAnnotationName = "OPENLANE_PEOPLE_EDGE"
 
+// DirectWriteAnnotationName is the annotation name for schemas entityops writes without GraphQL mutation inputs
+var DirectWriteAnnotationName = "OPENLANE_DIRECT_WRITE"
+
 // BulkCreateAnnotationName is the annotation to determine if to sequentially create
 // bulk items or use the bulk builders.
 var BulkCreateAnnotationName = "OPENLANE_BULK_CREATE_METHOD"
@@ -316,8 +319,11 @@ type ApprovalApproverAnnotation struct{}
 // PersonEmailAnnotation marks the string field holding the address a row's person is reached at, such as an identity holder's email
 type PersonEmailAnnotation struct{}
 
-// PeopleEdgeAnnotation marks the edge leading to the people a row stands for, such as an identity holder's user or an outside party's primary contact
+// PeopleEdgeAnnotation marks the edge leading to the people a row stands for, such as an identity holder's user or an entity's contacts
 type PeopleEdgeAnnotation struct{}
+
+// DirectWriteAnnotation marks a schema with no GraphQL create or update input whose rows entityops still creates and updates, such as a workflow instance
+type DirectWriteAnnotation struct{}
 
 // FGACrudAnnotation marks the crud operations that are allowed for the schema to generate crud tuples
 // If this annotation is not added, it uses the default based on annotations and policies on the schema
@@ -465,6 +471,11 @@ func (a PersonEmailAnnotation) Name() string {
 // Name returns the name of the PeopleEdgeAnnotation
 func (a PeopleEdgeAnnotation) Name() string {
 	return PeopleEdgeAnnotationName
+}
+
+// Name returns the name of the DirectWriteAnnotation
+func (a DirectWriteAnnotation) Name() string {
+	return DirectWriteAnnotationName
 }
 
 // Name returns the name of the FGACrudAnnotation
@@ -680,6 +691,11 @@ func PersonEmail() PersonEmailAnnotation {
 // PeopleEdge marks the edge leading to the people a row stands for
 func PeopleEdge() PeopleEdgeAnnotation {
 	return PeopleEdgeAnnotation{}
+}
+
+// DirectWrite marks a schema entityops creates and updates without GraphQL mutation inputs
+func DirectWrite() DirectWriteAnnotation {
+	return DirectWriteAnnotation{}
 }
 
 // QueryGenSkip sets whether the query generation should be skipped for this type

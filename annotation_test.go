@@ -53,6 +53,11 @@ func TestPeopleAnnotations(t *testing.T) {
 	assert.Equal(t, PeopleEdgeAnnotationName, PeopleEdge().Name())
 }
 
+// TestDirectWriteAnnotation verifies the direct write marker name
+func TestDirectWriteAnnotation(t *testing.T) {
+	assert.Equal(t, DirectWriteAnnotationName, DirectWrite().Name())
+}
+
 func TestExportableAnnotation(t *testing.T) {
 	ea := &Exportable{}
 

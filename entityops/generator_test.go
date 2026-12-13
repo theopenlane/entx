@@ -140,7 +140,7 @@ func TestCapabilityGatedEmission(t *testing.T) {
 	require.NotContains(t, asset, "LoadObject: func")
 
 	control := registry[strings.Index(registry, "SchemaControl = &Schema{"):strings.Index(registry, "SchemaNote = &Schema{")]
-	require.NotContains(t, control, "Create: func")
+	require.Contains(t, control, "Create: func")
 	require.Contains(t, control, "Update: func")
 	require.Contains(t, control, "Query: func")
 	require.Contains(t, control, "LoadObject: func")
@@ -159,11 +159,68 @@ func TestCapabilityGatedEmission(t *testing.T) {
 	require.NotContains(t, registry, "LoadMany")
 	require.NotContains(t, registry, "func CatalogListeners()")
 	require.NotContains(t, registry, "theopenlane/iam/auth")
+	require.NotContains(t, registry, "func fieldWrite[T any]")
+	require.NotContains(t, registry, "func writeFields(")
 
 	projections := render("entity_projection")
 	require.Contains(t, projections, "type AssetProjection struct")
 	require.Contains(t, projections, "type ControlProjection struct")
 	require.NotContains(t, projections, "NoteProjection")
+}
+
+// TestDirectWriteEmission verifies a direct-write schema without input types gets closures that set fields on the mutation
+func TestDirectWriteEmission(t *testing.T) {
+	data := EntityData{
+		PackageName:  "entityops",
+		EntPackage:   "example.com/app/ent/generated",
+		GalaPackage:  "example.com/app/pkg/gala",
+		JsonxPackage: "example.com/app/pkg/jsonx",
+		LogxPackage:  "example.com/app/pkg/logx",
+		CelxPackage:  "example.com/app/pkg/celx",
+		MapxPackage:  "example.com/app/pkg/mapx",
+		Schemas: []EntitySchema{
+			{
+				Name: "Instance", Snake: "instance", Lower: "instance", Plural: "instances",
+				DirectWrite:      true,
+				PredicatePackage: "instance", PredicateImport: "example.com/app/ent/generated/instance",
+				ObjectFields: []EntityField{
+					{Name: "CreatedAt", Snake: "created_at", Type: "time.Time", MutationSet: "SetCreatedAt", CreateInputSkipped: true, UpdateInputSkipped: true},
+					{Name: "DefinitionID", Snake: "definition_id", Type: "string", MutationSet: "SetDefinitionID", Immutable: true},
+					{Name: "Notes", Snake: "notes", Type: "string", MutationSet: "SetNotes", Optional: true},
+					{Name: "State", Snake: "state", Type: "string", MutationSet: "SetState"},
+				},
+			},
+			{
+				Name: "Note", Snake: "note", Lower: "note", Plural: "notes",
+				DirectWrite: true,
+				HasCreate:   true, HasUpdate: true,
+				CreateInputType: "CreateNoteInput", UpdateInputType: "UpdateNoteInput",
+				PredicatePackage: "note", PredicateImport: "example.com/app/ent/generated/note",
+				WorkflowEligible: true,
+				ObjectFields:     []EntityField{{Name: "Text", Snake: "text", Type: "string", MutationSet: "SetText", Projectable: true, WorkflowEligible: true}},
+			},
+		},
+	}
+
+	registry := renderTemplate(t, "entity_registry", data)
+
+	instance := registry[strings.Index(registry, "SchemaInstance = &Schema{"):strings.Index(registry, "SchemaNote = &Schema{")]
+	require.Contains(t, instance, "builder := client.Instance.Create()")
+	require.Contains(t, instance, "builder := client.Instance.UpdateOneID(entityID)")
+	require.Equal(t, 1, strings.Count(instance, `fieldWrite("definition_id", builder.Mutation().SetDefinitionID, nil),`))
+	require.Equal(t, 1, strings.Count(instance, `fieldWrite("notes", builder.Mutation().SetNotes, nil),`))
+	require.Contains(t, instance, `fieldWrite("notes", builder.Mutation().SetNotes, builder.Mutation().ClearNotes),`)
+	require.Equal(t, 2, strings.Count(instance, `fieldWrite("state", builder.Mutation().SetState, nil),`))
+	require.NotContains(t, instance, `fieldWrite("created_at"`)
+	require.NotContains(t, instance, "SetInput")
+
+	note := registry[strings.Index(registry, "SchemaNote = &Schema{"):strings.Index(registry, "// init wires")]
+	require.Contains(t, note, "client.Note.Create().SetInput(decoded)")
+	require.Contains(t, note, "client.Note.UpdateOneID(entityID).SetInput(decoded)")
+	require.NotContains(t, note, "fieldWrite(")
+
+	require.Contains(t, registry, "func fieldWrite[T any](key string, set func(T), unset func()) func(doc map[string]json.RawMessage) error")
+	require.Contains(t, registry, "func writeFields(payload json.RawMessage, writes ...func(doc map[string]json.RawMessage) error) error")
 }
 
 // TestValidateProvenanceFields verifies ingest-capable schemas missing provenance fields are rejected
@@ -966,7 +1023,7 @@ func TestReconcileEmission(t *testing.T) {
 	require.Contains(t, registry, "rekeyed, throughIDs := splitThroughEdgeIDs(s, s.dropLinkedEdgeIDs(ctx, client, entityID(row), s.rekeyEdgesForUpdate(dropCatalogPointer(linked))))")
 	require.Contains(t, registry, "if err := s.fillMutation(ctx, mutation); err != nil {")
 	require.Contains(t, registry, "if !ChangeSetFromMutation(mutation).Empty() {")
-	require.Contains(t, registry, "return ApplyThroughEdgeIDs(ctx, client, s, entityID(row), throughIDs)")
+	require.Contains(t, registry, "return applyThroughEdgeIDs(ctx, client, s, entityID(row), throughIDs)")
 	require.Contains(t, registry, "if !adopting {\n\t\tlinked = dropCatalogPointer(linked)\n\t}")
 	require.Contains(t, registry, "return s.Create(ctx, client, created)")
 
@@ -1276,6 +1333,7 @@ func TestWorkflowObjectFromInstanceEmission(t *testing.T) {
 	require.Contains(t, workflow, "func (s *Schema) SetWorkflowObjectRefObjectID(")
 	require.Contains(t, workflow, "func (s *Schema) FilterWorkflowObjectRefs(")
 	require.Contains(t, workflow, "func (s *Schema) WorkflowChangeSet(")
+	require.NotContains(t, workflow, "ApplyWorkflowFields")
 }
 
 // TestCollectPeopleRoles verifies the owner edge and edges to people sources become roles and user and group edges do not

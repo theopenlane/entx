@@ -109,6 +109,8 @@ type EntitySchema struct {
 	CreateInputType string
 	// UpdateInputType is the ent-generated UpdateInput type name
 	UpdateInputType string
+	// DirectWrite indicates Create and Update closures set fields on the mutation where no input type is generated
+	DirectWrite bool
 	// PredicatePackage is the ent predicate package alias (lowercase schema name)
 	PredicatePackage string
 	// PredicateImport is the ent predicate package import path
@@ -254,6 +256,12 @@ type EntityField struct {
 	DisplayKey bool
 	// Clearable reports whether update inputs support explicitly clearing this field
 	Clearable bool
+	// Optional reports whether the field is optional, so its mutation has a clear method
+	Optional bool
+	// Immutable reports whether the field is set only at create time
+	Immutable bool
+	// MutationSet is the name of the mutation method that sets the field
+	MutationSet string
 	// WebhookPayload reports whether workflow webhook payloads include this field
 	WebhookPayload bool
 	// Projectable reports whether the field may appear in CEL/jsonschema projections
@@ -892,6 +900,9 @@ func buildEntityField(node *gen.Type, field *gen.Field, integrationFields map[st
 		WorkflowEligible:   eligible,
 		MatchKey:           fieldMatchKey(field),
 		Clearable:          field.Optional || field.Nillable,
+		Optional:           field.Optional,
+		Immutable:          field.Immutable,
+		MutationSet:        field.MutationSet(),
 		WebhookPayload:     fieldWebhookPayload(field),
 		Projectable:        fieldProjectable(field),
 		TaskRules:          taskRules,
@@ -988,6 +999,7 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 		}
 
 		_, orgOwned := node.Annotations[entx.OrgOwnedSchemaName]
+		_, directWrite := node.Annotations[entx.DirectWriteAnnotationName]
 
 		ownerField, err := schemaOwnerField(node)
 		if err != nil {
@@ -1002,6 +1014,7 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 			OrgOwned:              orgOwned,
 			HasCreate:             hasCreate,
 			HasUpdate:             hasUpdate,
+			DirectWrite:           directWrite,
 			PredicatePackage:      predAlias,
 			PredicateImport:       predImport,
 			OwnerField:            ownerField,

@@ -3,6 +3,8 @@
 package {{ .PackageName }}
 {{- $hasCatalog := false }}
 {{- range .Schemas }}{{ if .HasCatalog }}{{ $hasCatalog = true }}{{ end }}{{ end }}
+{{- $hasDirectWrite := false }}
+{{- range .Schemas }}{{ if .DirectWrite }}{{ $hasDirectWrite = true }}{{ end }}{{ end }}
 
 import (
 	"bytes"
@@ -296,7 +298,7 @@ func (s *Schema) PersistIngest(ctx context.Context, client *generated.Client, in
 
 	// the split runs before prepare: prepare round-trips the payload through the typed create
 	// input, which drops through-edge keys the input struct cannot carry
-	payload, throughIDs := SplitThroughEdgeIDs(s, payload)
+	payload, throughIDs := splitThroughEdgeIDs(s, payload)
 
 	payload, err = s.Ingest.prepare(ctx, integration, payload)
 	if err != nil {
@@ -312,7 +314,7 @@ func (s *Schema) PersistIngest(ctx context.Context, client *generated.Client, in
 		return id, false, false, nil
 	}
 
-	return id, changed, managed, ApplyThroughEdgeIDs(ctx, client, s, id, throughIDs)
+	return id, changed, managed, applyThroughEdgeIDs(ctx, client, s, id, throughIDs)
 }
 
 // logSanitizedIngestField records one optional mapped field dropped by ingest preparation because
@@ -353,7 +355,7 @@ func (s *Schema) handleIngest(ctx context.Context, client *generated.Client, res
 		return err
 	}
 
-	payload, throughIDs := SplitThroughEdgeIDs(s, payload)
+	payload, throughIDs := splitThroughEdgeIDs(s, payload)
 	if len(request.ThroughEdgeIDs) > 0 && throughIDs == nil {
 		throughIDs = make(map[string][]string, len(request.ThroughEdgeIDs))
 	}
@@ -375,7 +377,7 @@ func (s *Schema) handleIngest(ctx context.Context, client *generated.Client, res
 		return nil
 	}
 
-	if err := ApplyThroughEdgeIDs(ctx, client, s, id, throughIDs); err != nil {
+	if err := applyThroughEdgeIDs(ctx, client, s, id, throughIDs); err != nil {
 		return logPersistError(ctx, ref, ErrPersistFailed, err)
 	}
 
@@ -873,6 +875,52 @@ func applyStampedFields(mutation ent.Mutation, payload json.RawMessage, fields .
 
 	return nil
 }
+
+{{- if $hasDirectWrite }}
+
+// fieldWrite sets one payload key through its typed mutation setter; an explicit null calls unset when the field has one
+func fieldWrite[T any](key string, set func(T), unset func()) func(doc map[string]json.RawMessage) error {
+	return func(doc map[string]json.RawMessage) error {
+		raw, ok := doc[key]
+
+		switch {
+		case !ok:
+			return nil
+		case jsonx.IsEmptyRawMessage(raw):
+			if unset != nil {
+				unset()
+			}
+
+			return nil
+		}
+
+		value, err := jsonx.Decode[T](raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+
+		set(value)
+
+		return nil
+	}
+}
+
+// writeFields applies each field write to a payload keyed by field name, for schemas with no GraphQL input type
+func writeFields(payload json.RawMessage, writes ...func(doc map[string]json.RawMessage) error) error {
+	doc, err := jsonx.Decode[map[string]json.RawMessage](payload)
+	if err != nil {
+		return err
+	}
+
+	for _, write := range writes {
+		if err := write(doc); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+{{- end }}
 
 // carryStampedKeys copies the stamped provenance keys carried by payload onto prepared, which was
 // re-encoded through the GraphQL create input type and so no longer holds them
@@ -1469,7 +1517,7 @@ func (s *Schema) applyIngestFill(ctx context.Context, client *generated.Client, 
 	}
 
 	if len(throughIDs) > 0 {
-		if err := ApplyThroughEdgeIDs(ctx, client, s, entityID(row), throughIDs); err != nil {
+		if err := applyThroughEdgeIDs(ctx, client, s, entityID(row), throughIDs); err != nil {
 			return false, false, err
 		}
 	}
@@ -1520,7 +1568,7 @@ func (s *Schema) applyIngestUpdate(ctx context.Context, client *generated.Client
 	}
 
 	if len(throughIDs) > 0 {
-		if err := ApplyThroughEdgeIDs(ctx, client, s, entityID(row), throughIDs); err != nil {
+		if err := applyThroughEdgeIDs(ctx, client, s, entityID(row), throughIDs); err != nil {
 			return false, true, err
 		}
 	}
@@ -1881,7 +1929,7 @@ func (s *Schema) reconcileHit(ctx context.Context, client *generated.Client, own
 		}
 	}
 
-	return ApplyThroughEdgeIDs(ctx, client, s, entityID(row), throughIDs)
+	return applyThroughEdgeIDs(ctx, client, s, entityID(row), throughIDs)
 }
 
 // reconcileCreate creates the organization's row from payload and links; an adoption keeps the catalog pointer
@@ -2177,7 +2225,7 @@ var (
 {{- if .HasCatalog }}
 		Catalog: &CatalogCapability{},
 {{- end }}
-{{- if and .HasCreate (or .IntegrationMapped .HasCatalog) }}
+{{- if and .HasCreate (or .IntegrationMapped .WorkflowEligible .HasCatalog) }}
 		Create: func(ctx context.Context, client *generated.Client, input json.RawMessage) (string, error) {
 			ref := SchemaRef{Schema: "{{ .Snake }}", Operation: refOpCreate}
 
@@ -2200,6 +2248,52 @@ var (
 			}
 
 			return entity.ID, nil
+		},
+{{- else if and .DirectWrite (not .HasCreate) }}
+		Create: func(ctx context.Context, client *generated.Client, input json.RawMessage) (string, error) {
+			ref := SchemaRef{Schema: "{{ .Snake }}", Operation: refOpCreate}
+
+			builder := client.{{ .Name }}.Create()
+
+			if err := writeFields(input,
+{{- range .ObjectFields }}
+{{- if not .CreateInputSkipped }}
+				fieldWrite("{{ .Snake }}", builder.Mutation().{{ .MutationSet }}, nil),
+{{- end }}
+{{- end }}
+			); err != nil {
+				return "", logError(ctx, ref, ErrDecodeFailed, err)
+			}
+
+			entity, err := builder.Save(ctx)
+			if err != nil {
+				return "", logPersistError(ctx, ref, ErrCreateFailed, err)
+			}
+
+			return entity.ID, nil
+		},
+{{- end }}
+{{- if and .DirectWrite (not .HasUpdate) }}
+		Update: func(ctx context.Context, client *generated.Client, entityID string, input json.RawMessage) error {
+			ref := SchemaRef{Schema: "{{ .Snake }}", Operation: refOpUpdate, EntityID: entityID}
+
+			builder := client.{{ .Name }}.UpdateOneID(entityID)
+
+			if err := writeFields(input,
+{{- range .ObjectFields }}
+{{- if not (or .UpdateInputSkipped .Immutable) }}
+				fieldWrite("{{ .Snake }}", builder.Mutation().{{ .MutationSet }}, {{ if .Optional }}builder.Mutation().Clear{{ .Name }}{{ else }}nil{{ end }}),
+{{- end }}
+{{- end }}
+			); err != nil {
+				return logError(ctx, ref, ErrDecodeFailed, err)
+			}
+
+			if err := builder.Exec(ctx); err != nil {
+				return logPersistError(ctx, ref, ErrUpdateFailed, err)
+			}
+
+			return nil
 		},
 {{- end }}
 {{- if and .HasUpdate (or .IntegrationMapped .WorkflowEligible .HasCatalog) }}
@@ -2749,26 +2843,26 @@ func init() {
 
 		if create := schema.Create; create != nil {
 			schema.Create = func(ctx context.Context, client *generated.Client, input json.RawMessage) (string, error) {
-				input, throughIDs := SplitThroughEdgeIDs(schema, input)
+				input, throughIDs := splitThroughEdgeIDs(schema, input)
 
 				id, err := create(ctx, client, input)
 				if err != nil {
 					return id, err
 				}
 
-				return id, ApplyThroughEdgeIDs(ctx, client, schema, id, throughIDs)
+				return id, applyThroughEdgeIDs(ctx, client, schema, id, throughIDs)
 			}
 		}
 
 		if update := schema.Update; update != nil {
 			schema.Update = func(ctx context.Context, client *generated.Client, entityID string, input json.RawMessage) error {
-				input, throughIDs := SplitThroughEdgeIDs(schema, input)
+				input, throughIDs := splitThroughEdgeIDs(schema, input)
 
 				if err := update(ctx, client, entityID, input); err != nil {
 					return err
 				}
 
-				return ApplyThroughEdgeIDs(ctx, client, schema, entityID, throughIDs)
+				return applyThroughEdgeIDs(ctx, client, schema, entityID, throughIDs)
 			}
 		}
 	}
@@ -2786,10 +2880,10 @@ func ownerScope{{ $schema.Name }}(ownerID string) predicate.{{ $schema.Name }} {
 }
 {{- end }}
 {{- end }}
-// SplitThroughEdgeIDs removes through-edge id lists from a create or update payload, returning the
+// splitThroughEdgeIDs removes through-edge id lists from a create or update payload, returning the
 // cleaned payload and the target ids per edge name. Malformed values are left in place so input
 // validation rejects them instead of being silently discarded
-func SplitThroughEdgeIDs(s *Schema, payload json.RawMessage) (json.RawMessage, map[string][]string) {
+func splitThroughEdgeIDs(s *Schema, payload json.RawMessage) (json.RawMessage, map[string][]string) {
 	if s == nil {
 		return payload, nil
 	}
@@ -2830,8 +2924,8 @@ func SplitThroughEdgeIDs(s *Schema, payload json.RawMessage) (json.RawMessage, m
 	return cleaned, ids
 }
 
-// ApplyThroughEdgeIDs creates the join entity rows for each split through edge
-func ApplyThroughEdgeIDs(ctx context.Context, client *generated.Client, s *Schema, sourceID string, ids map[string][]string) error {
+// applyThroughEdgeIDs creates the join entity rows for each split through edge
+func applyThroughEdgeIDs(ctx context.Context, client *generated.Client, s *Schema, sourceID string, ids map[string][]string) error {
 	if s == nil || len(ids) == 0 {
 		return nil
 	}
