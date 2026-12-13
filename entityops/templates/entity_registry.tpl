@@ -3,6 +3,8 @@
 package {{ .PackageName }}
 {{- $hasCatalog := false }}
 {{- range .Schemas }}{{ if .HasCatalog }}{{ $hasCatalog = true }}{{ end }}{{ end }}
+{{- $hasDirectWrite := false }}
+{{- range .Schemas }}{{ if .DirectWrite }}{{ $hasDirectWrite = true }}{{ end }}{{ end }}
 
 import (
 	"bytes"
@@ -189,6 +191,8 @@ type Schema struct {
 	MentionSpec *MentionSpec
 	// ApprovalSpec is present only when the schema explicitly declares approval fields
 	ApprovalSpec *ApprovalSpec
+	// targets are the schema's object roles
+	targets []objectTarget
 }
 
 // defaultIngestPersist returns the stock upsert-backed persistence for an ingest schema
@@ -871,6 +875,52 @@ func applyStampedFields(mutation ent.Mutation, payload json.RawMessage, fields .
 
 	return nil
 }
+
+{{- if $hasDirectWrite }}
+
+// fieldWrite sets one payload key through its typed mutation setter; an explicit null calls unset when the field has one
+func fieldWrite[T any](key string, set func(T), unset func()) func(doc map[string]json.RawMessage) error {
+	return func(doc map[string]json.RawMessage) error {
+		raw, ok := doc[key]
+
+		switch {
+		case !ok:
+			return nil
+		case jsonx.IsEmptyRawMessage(raw):
+			if unset != nil {
+				unset()
+			}
+
+			return nil
+		}
+
+		value, err := jsonx.Decode[T](raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+
+		set(value)
+
+		return nil
+	}
+}
+
+// writeFields applies each field write to a payload keyed by field name, for schemas with no GraphQL input type
+func writeFields(payload json.RawMessage, writes ...func(doc map[string]json.RawMessage) error) error {
+	doc, err := jsonx.Decode[map[string]json.RawMessage](payload)
+	if err != nil {
+		return err
+	}
+
+	for _, write := range writes {
+		if err := write(doc); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+{{- end }}
 
 // carryStampedKeys copies the stamped provenance keys carried by payload onto prepared, which was
 // re-encoded through the GraphQL create input type and so no longer holds them
@@ -2175,7 +2225,7 @@ var (
 {{- if .HasCatalog }}
 		Catalog: &CatalogCapability{},
 {{- end }}
-{{- if and .HasCreate (or .IntegrationMapped .HasCatalog) }}
+{{- if and .HasCreate (or .IntegrationMapped .WorkflowEligible .HasCatalog) }}
 		Create: func(ctx context.Context, client *generated.Client, input json.RawMessage) (string, error) {
 			ref := SchemaRef{Schema: "{{ .Snake }}", Operation: refOpCreate}
 
@@ -2198,6 +2248,52 @@ var (
 			}
 
 			return entity.ID, nil
+		},
+{{- else if and .DirectWrite (not .HasCreate) }}
+		Create: func(ctx context.Context, client *generated.Client, input json.RawMessage) (string, error) {
+			ref := SchemaRef{Schema: "{{ .Snake }}", Operation: refOpCreate}
+
+			builder := client.{{ .Name }}.Create()
+
+			if err := writeFields(input,
+{{- range .ObjectFields }}
+{{- if not .CreateInputSkipped }}
+				fieldWrite("{{ .Snake }}", builder.Mutation().{{ .MutationSet }}, nil),
+{{- end }}
+{{- end }}
+			); err != nil {
+				return "", logError(ctx, ref, ErrDecodeFailed, err)
+			}
+
+			entity, err := builder.Save(ctx)
+			if err != nil {
+				return "", logPersistError(ctx, ref, ErrCreateFailed, err)
+			}
+
+			return entity.ID, nil
+		},
+{{- end }}
+{{- if and .DirectWrite (not .HasUpdate) }}
+		Update: func(ctx context.Context, client *generated.Client, entityID string, input json.RawMessage) error {
+			ref := SchemaRef{Schema: "{{ .Snake }}", Operation: refOpUpdate, EntityID: entityID}
+
+			builder := client.{{ .Name }}.UpdateOneID(entityID)
+
+			if err := writeFields(input,
+{{- range .ObjectFields }}
+{{- if not (or .UpdateInputSkipped .Immutable) }}
+				fieldWrite("{{ .Snake }}", builder.Mutation().{{ .MutationSet }}, {{ if .Optional }}builder.Mutation().Clear{{ .Name }}{{ else }}nil{{ end }}),
+{{- end }}
+{{- end }}
+			); err != nil {
+				return logError(ctx, ref, ErrDecodeFailed, err)
+			}
+
+			if err := builder.Exec(ctx); err != nil {
+				return logPersistError(ctx, ref, ErrUpdateFailed, err)
+			}
+
+			return nil
 		},
 {{- end }}
 {{- if and .HasUpdate (or .IntegrationMapped .WorkflowEligible .HasCatalog) }}

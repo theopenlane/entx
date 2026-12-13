@@ -55,3 +55,15 @@ var ErrCatalogManagedDirectiveMissing = errors.New("entityops: catalog source-ma
 
 // ErrCatalogIncomplete indicates a catalog schema is missing a required part
 var ErrCatalogIncomplete = errors.New("entityops: catalog schema is missing a required part")
+
+// ErrPersonEmailConflict indicates a schema marks more than one person email field
+var ErrPersonEmailConflict = errors.New("entityops: schema declares multiple person email fields")
+
+// ErrPersonEmailType indicates a person email marker sits on a field that is not a plain string
+var ErrPersonEmailType = errors.New("entityops: person email must be a plain string field")
+
+// ErrPeopleEdgeConflict indicates a schema marks more than one people edge
+var ErrPeopleEdgeConflict = errors.New("entityops: schema declares multiple people edges")
+
+// ErrPeopleEdgeInvalid indicates a people edge leads to neither users nor rows carrying a person email, or sits beside a person email without being a single user
+var ErrPeopleEdgeInvalid = errors.New("entityops: people edge must lead to users or to a schema with a person email, and be a single user edge on a schema with its own person email")

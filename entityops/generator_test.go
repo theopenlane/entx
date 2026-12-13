@@ -59,7 +59,7 @@ func TestStaticTemplatesRenderValidGo(t *testing.T) {
 	for _, name := range []string{
 		"entity_schema", "entity_errors", "entity_registry", "entity_workflow", "entity_tasks",
 		"entity_links", "entity_integration", "entity_projection", "entity_metadata",
-		"entity_changeset", "entity_mutation_events", "entity_listener",
+		"entity_changeset", "entity_mutation_events", "entity_listener", "entity_targets",
 	} {
 		t.Run(name, func(t *testing.T) {
 			tmpl, err := parseTemplate(name)
@@ -140,7 +140,7 @@ func TestCapabilityGatedEmission(t *testing.T) {
 	require.NotContains(t, asset, "LoadObject: func")
 
 	control := registry[strings.Index(registry, "SchemaControl = &Schema{"):strings.Index(registry, "SchemaNote = &Schema{")]
-	require.NotContains(t, control, "Create: func")
+	require.Contains(t, control, "Create: func")
 	require.Contains(t, control, "Update: func")
 	require.Contains(t, control, "Query: func")
 	require.Contains(t, control, "LoadObject: func")
@@ -159,11 +159,68 @@ func TestCapabilityGatedEmission(t *testing.T) {
 	require.NotContains(t, registry, "LoadMany")
 	require.NotContains(t, registry, "func CatalogListeners()")
 	require.NotContains(t, registry, "theopenlane/iam/auth")
+	require.NotContains(t, registry, "func fieldWrite[T any]")
+	require.NotContains(t, registry, "func writeFields(")
 
 	projections := render("entity_projection")
 	require.Contains(t, projections, "type AssetProjection struct")
 	require.Contains(t, projections, "type ControlProjection struct")
 	require.NotContains(t, projections, "NoteProjection")
+}
+
+// TestDirectWriteEmission verifies a direct-write schema without input types gets closures that set fields on the mutation
+func TestDirectWriteEmission(t *testing.T) {
+	data := EntityData{
+		PackageName:  "entityops",
+		EntPackage:   "example.com/app/ent/generated",
+		GalaPackage:  "example.com/app/pkg/gala",
+		JsonxPackage: "example.com/app/pkg/jsonx",
+		LogxPackage:  "example.com/app/pkg/logx",
+		CelxPackage:  "example.com/app/pkg/celx",
+		MapxPackage:  "example.com/app/pkg/mapx",
+		Schemas: []EntitySchema{
+			{
+				Name: "Instance", Snake: "instance", Lower: "instance", Plural: "instances",
+				DirectWrite:      true,
+				PredicatePackage: "instance", PredicateImport: "example.com/app/ent/generated/instance",
+				ObjectFields: []EntityField{
+					{Name: "CreatedAt", Snake: "created_at", Type: "time.Time", MutationSet: "SetCreatedAt", CreateInputSkipped: true, UpdateInputSkipped: true},
+					{Name: "DefinitionID", Snake: "definition_id", Type: "string", MutationSet: "SetDefinitionID", Immutable: true},
+					{Name: "Notes", Snake: "notes", Type: "string", MutationSet: "SetNotes", Optional: true},
+					{Name: "State", Snake: "state", Type: "string", MutationSet: "SetState"},
+				},
+			},
+			{
+				Name: "Note", Snake: "note", Lower: "note", Plural: "notes",
+				DirectWrite: true,
+				HasCreate:   true, HasUpdate: true,
+				CreateInputType: "CreateNoteInput", UpdateInputType: "UpdateNoteInput",
+				PredicatePackage: "note", PredicateImport: "example.com/app/ent/generated/note",
+				WorkflowEligible: true,
+				ObjectFields:     []EntityField{{Name: "Text", Snake: "text", Type: "string", MutationSet: "SetText", Projectable: true, WorkflowEligible: true}},
+			},
+		},
+	}
+
+	registry := renderTemplate(t, "entity_registry", data)
+
+	instance := registry[strings.Index(registry, "SchemaInstance = &Schema{"):strings.Index(registry, "SchemaNote = &Schema{")]
+	require.Contains(t, instance, "builder := client.Instance.Create()")
+	require.Contains(t, instance, "builder := client.Instance.UpdateOneID(entityID)")
+	require.Equal(t, 1, strings.Count(instance, `fieldWrite("definition_id", builder.Mutation().SetDefinitionID, nil),`))
+	require.Equal(t, 1, strings.Count(instance, `fieldWrite("notes", builder.Mutation().SetNotes, nil),`))
+	require.Contains(t, instance, `fieldWrite("notes", builder.Mutation().SetNotes, builder.Mutation().ClearNotes),`)
+	require.Equal(t, 2, strings.Count(instance, `fieldWrite("state", builder.Mutation().SetState, nil),`))
+	require.NotContains(t, instance, `fieldWrite("created_at"`)
+	require.NotContains(t, instance, "SetInput")
+
+	note := registry[strings.Index(registry, "SchemaNote = &Schema{"):strings.Index(registry, "// init wires")]
+	require.Contains(t, note, "client.Note.Create().SetInput(decoded)")
+	require.Contains(t, note, "client.Note.UpdateOneID(entityID).SetInput(decoded)")
+	require.NotContains(t, note, "fieldWrite(")
+
+	require.Contains(t, registry, "func fieldWrite[T any](key string, set func(T), unset func()) func(doc map[string]json.RawMessage) error")
+	require.Contains(t, registry, "func writeFields(payload json.RawMessage, writes ...func(doc map[string]json.RawMessage) error) error")
 }
 
 // TestValidateProvenanceFields verifies ingest-capable schemas missing provenance fields are rejected
@@ -1154,4 +1211,221 @@ func TestValidateCatalog(t *testing.T) {
 			require.ErrorContains(t, err, tc.part)
 		})
 	}
+}
+
+// TestCollectObjectRoles verifies role classification of User and Group edges
+func TestCollectObjectRoles(t *testing.T) {
+	schema := EntitySchema{
+		Name: "Control",
+		Edges: []EntityEdge{
+			{Name: "assignee", TargetSchema: "User", Unique: true, Field: "assignee_id"},
+			{Name: "blocked_groups", TargetSchema: "Group"},
+			{Name: "delegate", TargetSchema: "Group", Unique: true, Field: "delegate_id"},
+			{Name: "owner", TargetSchema: "Organization", Unique: true, Field: "owner_id"},
+		},
+	}
+
+	require.Equal(t, []ObjectRoleEntry{
+		{Key: "ASSIGNEE", Edge: "assignee"},
+		{Key: "DELEGATE", Edge: "delegate", Group: true},
+		{Key: "CREATED_BY"},
+	}, collectObjectRoles(schema, true))
+
+	require.Len(t, collectObjectRoles(schema, false), 2)
+}
+
+// workflowEmissionData returns generator data with one schema carrying object roles
+func workflowEmissionData() EntityData {
+	return EntityData{
+		PackageName:        "entityops",
+		EntPackage:         "example.com/app/ent/generated",
+		GalaPackage:        "example.com/app/pkg/gala",
+		JsonxPackage:       "example.com/app/pkg/jsonx",
+		LogxPackage:        "example.com/app/pkg/logx",
+		CelxPackage:        "example.com/app/pkg/celx",
+		MapxPackage:        "example.com/app/pkg/mapx",
+		EnumsPackage:       "example.com/app/enums",
+		SlateparserPackage: "example.com/app/pkg/slateparser",
+		Schemas: []EntitySchema{
+			{
+				Name: "Control", Snake: "control", Lower: "control",
+				PredicatePackage: "control", PredicateImport: "example.com/app/ent/generated/control",
+				WorkflowEligible: true,
+				ObjectRoles: []ObjectRoleEntry{
+					{Key: "ASSIGNEE", Edge: "assignee"},
+					{Key: "DELEGATE", Edge: "delegate", Group: true},
+					{Key: "CREATED_BY"},
+				},
+			},
+			{
+				Name: "Note", Snake: "note", Lower: "note",
+				PredicatePackage: "note", PredicateImport: "example.com/app/ent/generated/note",
+			},
+		},
+	}
+}
+
+// TestTargetsEmission verifies the targets template output
+func TestTargetsEmission(t *testing.T) {
+	targets := renderTemplate(t, "entity_targets", workflowEmissionData())
+
+	require.Contains(t, targets, "func (s *Schema) TargetKeys() []string")
+	require.Contains(t, targets, "func (s *Schema) ResolveTargets(ctx context.Context, client *generated.Client, id, key string) ([]string, error)")
+	require.Contains(t, targets, "func (s *Schema) IsTargetMember(ctx context.Context, client *generated.Client, id, key, userID string) (bool, error)")
+	require.Contains(t, targets, "func (s *Schema) GroupIDs(ctx context.Context, client *generated.Client, id string) ([]string, error)")
+	require.Contains(t, targets, "func (s *Schema) TargetObjectIDs(ctx context.Context, client *generated.Client, key, userID string) ([]string, error)")
+	require.Contains(t, targets, "GroupMemberUserIDs(ctx, client, groupID)")
+	require.Contains(t, targets, `"example.com/app/ent/generated/control"`)
+	require.NotContains(t, targets, `"example.com/app/ent/generated/note"`)
+	require.NotContains(t, targets, "SchemaNote.targets")
+	require.Contains(t, targets, "SchemaControl.targets = []objectTarget{")
+	require.Contains(t, targets, "client.Control.Query().Where(control.IDEQ(id)).QueryAssignee().IDs(ctx)")
+	require.Contains(t, targets, "client.Control.Query().Where(control.HasAssigneeWith(user.IDEQ(userID))).IDs(ctx)")
+	require.Contains(t, targets, "client.Control.Query().Where(control.IDEQ(id)).QueryDelegate().IDs(ctx)")
+	require.Contains(t, targets, "client.Control.Query().Where(control.HasDelegateWith(group.HasUsersWith(user.IDEQ(userID)))).IDs(ctx)")
+	require.Contains(t, targets, "Select(control.FieldCreatedBy).Only(ctx)")
+	require.Contains(t, targets, "client.Control.Query().Where(control.CreatedByEQ(userID)).IDs(ctx)")
+	require.Equal(t, 1, strings.Count(targets, "viaGroup: true"))
+
+	empty := renderTemplate(t, "entity_targets", EntityData{PackageName: "entityops", EntPackage: "example.com/app/ent/generated"})
+	require.NotContains(t, empty, "func init()")
+}
+
+// TestListenerAccepts verifies the exported listener gate
+func TestListenerAccepts(t *testing.T) {
+	data := workflowEmissionData()
+
+	listener := renderTemplate(t, "entity_listener", data)
+	require.Contains(t, listener, "func (listener MutationListener) Validate() error")
+	require.NotContains(t, listener, "func (listener MutationListener) validate()")
+	require.Contains(t, listener, "func (listener MutationListener) Accepts(payload MutationPayload) bool")
+	require.Contains(t, listener, "return listener.Accepts(payload)")
+	require.Contains(t, listener, "listener.Schema.EdgeByName(name)")
+	require.Contains(t, listener, "!lo.SomeBy(listener.Fields, payload.FieldChanged) && !lo.Some(payload.ChangedEdges, listener.Edges)")
+}
+
+// TestNotificationEmission verifies the notification helpers and exported Notify
+func TestNotificationEmission(t *testing.T) {
+	data := workflowEmissionData()
+
+	notification := renderTemplate(t, "entity_notification", data)
+	require.Contains(t, notification, "func CreateNotifications(ctx context.Context, client *generated.Client, recipients []string, input *generated.CreateNotificationInput, notificationID ...string) error")
+	require.Contains(t, notification, "func Notify(ctx context.Context, client *generated.Client, schema *Schema, row json.RawMessage, recipients []string, content NotificationContent, vars map[string]any) (*generated.CreateNotificationInput, error)")
+	require.Contains(t, notification, "_, err = Notify(inv.Context, inv.Client, inv.Schema, row, recipients, spec.Content, notificationVars(inv.Schema, payload, row))")
+	require.Contains(t, notification, "func OrgUserIDsByRole(ctx context.Context, client *generated.Client, orgID string, roles ...enums.Role) ([]string, error)")
+	require.Contains(t, notification, "func UserGroupIDs(ctx context.Context, client *generated.Client, userID string) ([]string, error)")
+	require.Contains(t, notification, "func UserEmails(ctx context.Context, client *generated.Client, userIDs []string) ([]string, error)")
+
+	data.IntegrationTypesPackage = "example.com/app/integrations/types"
+
+	notification = renderTemplate(t, "entity_notification", data)
+	require.Contains(t, notification, "input, err := Notify(inv.Context, inv.Client, inv.Schema, row, recipients, spec.Content, notificationVars(inv.Schema, payload, row))")
+	require.Contains(t, notification, "dispatchEmails(inv, payload, row, spec, recipients, input.Title, input.Body, input.Data)")
+}
+
+// TestWorkflowObjectFromInstanceEmission verifies the instance resolver is emitted
+func TestWorkflowObjectFromInstanceEmission(t *testing.T) {
+	workflow := renderTemplate(t, "entity_workflow", workflowEmissionData())
+
+	require.Contains(t, workflow, "func WorkflowObjectFromInstance(instance *generated.WorkflowInstance) (*Schema, string, error)")
+	require.Contains(t, workflow, "for _, edge := range SchemaWorkflowInstance.Edges")
+	require.Contains(t, workflow, "func WorkflowObjectFromRef(ref *generated.WorkflowObjectRef) (*Schema, string, error)")
+	require.Contains(t, workflow, "func (s *Schema) SetWorkflowObjectRefObjectID(")
+	require.Contains(t, workflow, "func (s *Schema) FilterWorkflowObjectRefs(")
+	require.Contains(t, workflow, "func (s *Schema) WorkflowChangeSet(")
+	require.NotContains(t, workflow, "ApplyWorkflowFields")
+}
+
+// TestCollectPeopleRoles verifies the owner edge and edges to people sources become roles and user and group edges do not
+func TestCollectPeopleRoles(t *testing.T) {
+	holder := PeopleSourceEntry{Package: "identityholder", EmailField: "email", UserField: "user_id"}
+
+	schema := EntitySchema{
+		Name:       "Control",
+		OwnerField: "owner_id",
+		Edges: []EntityEdge{
+			{Name: "assignee", TargetSchema: "User", Unique: true, Field: "assignee_id"},
+			{Name: "delegate", TargetSchema: "Group", Unique: true, Field: "delegate_id"},
+			{Name: "identity_holders", TargetSchema: "IdentityHolder"},
+			{Name: "owner", TargetSchema: "Organization", Unique: true, Field: "owner_id"},
+			{Name: "programs", TargetSchema: "Program"},
+		},
+	}
+
+	require.Equal(t, []ObjectRoleEntry{
+		{Key: "IDENTITY_HOLDERS", Edge: "identity_holders", People: &holder},
+		{Key: "OWNER", Edge: "owner", Owner: true},
+	}, collectPeopleRoles(schema, map[string]PeopleSourceEntry{"IdentityHolder": holder}))
+
+	require.Len(t, collectPeopleRoles(schema, nil), 1)
+}
+
+// peopleEmissionData returns generator data with one schema carrying an owner role and roles read through people sources
+func peopleEmissionData() EntityData {
+	data := EntityData{
+		PackageName:  "entityops",
+		EntPackage:   "example.com/app/ent/generated",
+		EnumsPackage: "example.com/app/enums",
+		Schemas: []EntitySchema{
+			{
+				Name: "Control", Snake: "control", Lower: "control",
+				PredicatePackage: "control", PredicateImport: "example.com/app/ent/generated/control",
+				OwnerField: "owner_id",
+				ObjectRoles: []ObjectRoleEntry{
+					{Key: "IDENTITY_HOLDERS", Edge: "identity_holders", People: &PeopleSourceEntry{Package: "identityholder", EmailField: "email", UserField: "user_id"}},
+					{Key: "OWNER", Edge: "owner", Owner: true},
+					{Key: "RESPONSIBLE_PARTY", Edge: "responsible_party", People: &PeopleSourceEntry{Via: "primary_contact", ViaPackage: "entity", Package: "contact", EmailField: "email"}},
+					{Key: "WATCHERS", Edge: "watchers", People: &PeopleSourceEntry{Via: "users", ViaPackage: "team", Users: true, Package: "user"}},
+				},
+			},
+		},
+	}
+
+	data.PeopleImports = peopleImports(data)
+
+	return data
+}
+
+// TestPeopleImports verifies people source packages are imported once and the role schema, user and group packages are left out
+func TestPeopleImports(t *testing.T) {
+	require.Equal(t, []string{
+		"example.com/app/ent/generated/contact",
+		"example.com/app/ent/generated/entity",
+		"example.com/app/ent/generated/identityholder",
+		"example.com/app/ent/generated/team",
+	}, peopleEmissionData().PeopleImports)
+
+	require.Empty(t, peopleImports(workflowEmissionData()))
+}
+
+// TestPeopleRoleEmission verifies the owner, person row and people edge roles and the shared people helpers are emitted
+func TestPeopleRoleEmission(t *testing.T) {
+	targets := renderTemplate(t, "entity_targets", peopleEmissionData())
+
+	require.Contains(t, targets, "func (s *Schema) Roles() []RoleDescriptor")
+	require.Contains(t, targets, "func (s *Schema) ResolvePeople(ctx context.Context, client *generated.Client, id, key string) ([]Person, error)")
+	require.Contains(t, targets, "func MemberPeople(ctx context.Context, client *generated.Client, people []Person) ([]Person, error)")
+	require.Contains(t, targets, "func rowPeople[T any](rows []T, emailField, userField string) ([]Person, error)")
+	require.Contains(t, targets, `enums "example.com/app/enums"`)
+	require.Contains(t, targets, `"example.com/app/ent/generated/identityholder"`)
+	require.Contains(t, targets, `label: "ResponsibleParty"`)
+	require.Contains(t, targets, `edge: "responsible_party"`)
+
+	require.Contains(t, targets, "owners, err := OrgUserIDsByRole(ctx, client, orgID, enums.RoleOwner)")
+	require.Contains(t, targets, "return client.Control.Query().Where(control.OwnerIDIn(orgIDs...)).IDs(ctx)")
+
+	require.Contains(t, targets, "rows, err := client.Control.Query().Where(control.IDEQ(id)).QueryIdentityHolders().All(ctx)")
+	require.Contains(t, targets, `return rowPeople(rows, "email", "user_id")`)
+	require.Contains(t, targets, "return client.Control.Query().Where(control.HasIdentityHoldersWith(identityholder.UserIDEQ(userID))).IDs(ctx)")
+
+	require.Contains(t, targets, "rows, err := client.Control.Query().Where(control.IDEQ(id)).QueryResponsibleParty().QueryPrimaryContact().All(ctx)")
+	require.Contains(t, targets, `return rowPeople(rows, "email", "")`)
+	require.Contains(t, targets, "return nil, nil\n\t\t\t},")
+
+	require.Contains(t, targets, "userIDs, err := client.Control.Query().Where(control.IDEQ(id)).QueryWatchers().QueryUsers().IDs(ctx)")
+	require.Contains(t, targets, "return client.Control.Query().Where(control.HasWatchersWith(team.HasUsersWith(user.IDEQ(userID)))).IDs(ctx)")
+
+	plain := renderTemplate(t, "entity_targets", workflowEmissionData())
+	require.NotContains(t, plain, "enums.RoleOwner")
+	require.NotContains(t, plain, "rowPeople(rows,")
 }

@@ -57,6 +57,8 @@ type EntityData struct {
 	IntegrationTypesPackage string
 	// Schemas contains all schemas eligible for entity operations
 	Schemas []EntitySchema
+	// PeopleImports are the predicate package import paths object roles read people through, beyond the schemas carrying roles
+	PeopleImports []string
 }
 
 // ConsoleRouteEntry is one schema's annotation-declared console route.
@@ -107,6 +109,8 @@ type EntitySchema struct {
 	CreateInputType string
 	// UpdateInputType is the ent-generated UpdateInput type name
 	UpdateInputType string
+	// DirectWrite indicates Create and Update closures set fields on the mutation where no input type is generated
+	DirectWrite bool
 	// PredicatePackage is the ent predicate package alias (lowercase schema name)
 	PredicatePackage string
 	// PredicateImport is the ent predicate package import path
@@ -182,6 +186,46 @@ type EntitySchema struct {
 	CatalogFields []string
 	// HasCatalog reports whether the schema declares a catalog edge
 	HasCatalog bool
+	// ObjectRoles are the schema's object roles: its edges to User and Group plus its creator
+	ObjectRoles []ObjectRoleEntry
+}
+
+// ObjectRoleEntry is one object role, resolved through an edge or the created_by column
+type ObjectRoleEntry struct {
+	// Key is the upper-snake role key (e.g. "APPROVER")
+	Key string
+	// Edge is the role's edge, empty for the creator role
+	Edge string
+	// Group reports whether the edge targets Group
+	Group bool
+	// Owner reports whether the edge names the organization that owns the object
+	Owner bool
+	// People says how people are read from the rows the edge points at, nil for user, group, owner and creator roles
+	People *PeopleSourceEntry
+}
+
+// PeopleSourceEntry says how people are read from the rows of one schema
+type PeopleSourceEntry struct {
+	// Via is the edge from the schema to the rows people are read from, empty when its own rows are the people
+	Via string
+	// ViaPackage is the schema's ent predicate package alias, set with Via
+	ViaPackage string
+	// Users reports whether the people rows are users
+	Users bool
+	// Package is the ent predicate package alias of the people rows' schema
+	Package string
+	// EmailField is the snake_case column holding each person's address, empty for users
+	EmailField string
+	// UserField is the snake_case foreign-key column naming each person's user, empty when the rows name none
+	UserField string
+}
+
+// peopleMarkers holds the people annotations found on one schema
+type peopleMarkers struct {
+	// email is the storage name of the field carrying entx.PersonEmail
+	email string
+	// edge is the edge carrying entx.PeopleEdge
+	edge *gen.Edge
 }
 
 // EntityField represents a field with its name variations and capability flags
@@ -212,6 +256,12 @@ type EntityField struct {
 	DisplayKey bool
 	// Clearable reports whether update inputs support explicitly clearing this field
 	Clearable bool
+	// Optional reports whether the field is optional, so its mutation has a clear method
+	Optional bool
+	// Immutable reports whether the field is set only at create time
+	Immutable bool
+	// MutationSet is the name of the mutation method that sets the field
+	MutationSet string
 	// WebhookPayload reports whether workflow webhook payloads include this field
 	WebhookPayload bool
 	// Projectable reports whether the field may appear in CEL/jsonschema projections
@@ -279,6 +329,18 @@ const workflowEligibleMarkerField = "workflow_eligible_marker"
 // integrationTargetSchema is the PascalCase name of the Integration schema
 const integrationTargetSchema = "Integration"
 
+// userTargetSchema is the PascalCase name of the User schema
+const userTargetSchema = "User"
+
+// groupTargetSchema is the PascalCase name of the Group schema
+const groupTargetSchema = "Group"
+
+// blockedGroupsEdgeName is the edge of groups denied access
+const blockedGroupsEdgeName = "blocked_groups"
+
+// createdByFieldName is the audit column recording the creating user
+const createdByFieldName = "created_by"
+
 // integrationRunTargetSchema is the PascalCase name of the IntegrationRun schema
 const integrationRunTargetSchema = "IntegrationRun"
 
@@ -323,6 +385,191 @@ func detectIntegrationEdges(schema *EntitySchema) {
 			}
 		}
 	}
+}
+
+// collectObjectRoles returns a schema's object roles: edges to User and Group, except blocked groups, plus the creator
+func collectObjectRoles(schema EntitySchema, createdBy bool) []ObjectRoleEntry {
+	roles := lo.FilterMap(schema.Edges, func(edge EntityEdge, _ int) (ObjectRoleEntry, bool) {
+		switch {
+		case edge.Name == blockedGroupsEdgeName:
+			return ObjectRoleEntry{}, false
+		case edge.TargetSchema == userTargetSchema, edge.TargetSchema == groupTargetSchema:
+			return ObjectRoleEntry{Key: strcase.UpperSnakeCase(edge.Name), Edge: edge.Name, Group: edge.TargetSchema == groupTargetSchema}, true
+		default:
+			return ObjectRoleEntry{}, false
+		}
+	})
+
+	if createdBy {
+		roles = append(roles, ObjectRoleEntry{Key: strcase.UpperSnakeCase(createdByFieldName)})
+	}
+
+	return roles
+}
+
+// collectPeopleMarkers finds a node's person email field and people edge, rejecting duplicates and an email that is not a plain string
+func collectPeopleMarkers(node *gen.Type) (peopleMarkers, error) {
+	markers := peopleMarkers{}
+
+	for _, f := range node.Fields {
+		if _, ok := f.Annotations[entx.PersonEmailAnnotationName]; !ok {
+			continue
+		}
+
+		if markers.email != "" {
+			return markers, fmt.Errorf("%w: %s.%s and %s.%s", ErrPersonEmailConflict, node.Name, markers.email, node.Name, f.StorageKey())
+		}
+
+		if !fieldMatchKey(f) {
+			return markers, fmt.Errorf("%w: %s.%s", ErrPersonEmailType, node.Name, f.StorageKey())
+		}
+
+		markers.email = f.StorageKey()
+	}
+
+	for _, edge := range node.Edges {
+		if _, ok := edge.Annotations[entx.PeopleEdgeAnnotationName]; !ok {
+			continue
+		}
+
+		if markers.edge != nil {
+			return markers, fmt.Errorf("%w: %s.%s and %s.%s", ErrPeopleEdgeConflict, node.Name, markers.edge.Name, node.Name, edge.Name)
+		}
+
+		markers.edge = edge
+	}
+
+	return markers, nil
+}
+
+// personRows describes a schema whose rows are people: its email column and, when its people edge is a single user, that user's column
+func personRows(name string, found peopleMarkers) (PeopleSourceEntry, error) {
+	source := PeopleSourceEntry{Package: strings.ToLower(name), EmailField: found.email}
+
+	if found.edge == nil {
+		return source, nil
+	}
+
+	if found.edge.Type.Name != userTargetSchema || !found.edge.Unique || !found.edge.OwnFK() {
+		return PeopleSourceEntry{}, fmt.Errorf("%w: %s.%s", ErrPeopleEdgeInvalid, name, found.edge.Name)
+	}
+
+	source.UserField = found.edge.Rel.Column()
+
+	return source, nil
+}
+
+// peopleSource works out how people are read from one annotated schema: from its own rows when it carries a person email, else from the users or person rows behind its people edge
+func peopleSource(name string, found peopleMarkers, markers map[string]peopleMarkers) (PeopleSourceEntry, error) {
+	if found.email != "" {
+		return personRows(name, found)
+	}
+
+	source := PeopleSourceEntry{Via: found.edge.Name, ViaPackage: strings.ToLower(name)}
+	target := found.edge.Type.Name
+	rows, annotated := markers[target]
+
+	switch {
+	case target == userTargetSchema:
+		source.Users = true
+		source.Package = strings.ToLower(userTargetSchema)
+
+		return source, nil
+	case !annotated || rows.email == "":
+		return PeopleSourceEntry{}, fmt.Errorf("%w: %s.%s", ErrPeopleEdgeInvalid, name, found.edge.Name)
+	}
+
+	person, err := personRows(target, rows)
+	if err != nil {
+		return PeopleSourceEntry{}, err
+	}
+
+	source.Package, source.EmailField, source.UserField = person.Package, person.EmailField, person.UserField
+
+	return source, nil
+}
+
+// collectPeopleSources maps each schema carrying entx.PersonEmail or entx.PeopleEdge to how people are read from its rows
+func collectPeopleSources(g *gen.Graph) (map[string]PeopleSourceEntry, error) {
+	markers := map[string]peopleMarkers{}
+
+	for _, node := range g.Nodes {
+		if skipNode(node) {
+			continue
+		}
+
+		found, err := collectPeopleMarkers(node)
+		if err != nil {
+			return nil, err
+		}
+
+		if found.email != "" || found.edge != nil {
+			markers[node.Name] = found
+		}
+	}
+
+	sources := make(map[string]PeopleSourceEntry, len(markers))
+
+	for name, found := range markers {
+		source, err := peopleSource(name, found, markers)
+		if err != nil {
+			return nil, err
+		}
+
+		sources[name] = source
+	}
+
+	return sources, nil
+}
+
+// collectPeopleRoles returns the object roles read through the owning organization and through schemas people can be read from
+func collectPeopleRoles(schema EntitySchema, sources map[string]PeopleSourceEntry) []ObjectRoleEntry {
+	return lo.FilterMap(schema.Edges, func(edge EntityEdge, _ int) (ObjectRoleEntry, bool) {
+		role := ObjectRoleEntry{Key: strcase.UpperSnakeCase(edge.Name), Edge: edge.Name}
+		source, readable := sources[edge.TargetSchema]
+
+		switch {
+		case edge.TargetSchema == userTargetSchema, edge.TargetSchema == groupTargetSchema:
+			return ObjectRoleEntry{}, false
+		case edge.Field != "" && edge.Field == schema.OwnerField:
+			role.Owner = true
+
+			return role, true
+		case readable:
+			role.People = &source
+
+			return role, true
+		default:
+			return ObjectRoleEntry{}, false
+		}
+	})
+}
+
+// peopleImports lists the predicate package import paths role lookups read people through that the schemas carrying roles do not already bring in
+func peopleImports(data EntityData) []string {
+	carried := lo.FilterMap(data.Schemas, func(schema EntitySchema, _ int) (string, bool) {
+		return schema.PredicatePackage, len(schema.ObjectRoles) > 0
+	})
+
+	carried = append(carried, strings.ToLower(userTargetSchema), strings.ToLower(groupTargetSchema))
+
+	needed := lo.FlatMap(data.Schemas, func(schema EntitySchema, _ int) []string {
+		return lo.FlatMap(schema.ObjectRoles, func(role ObjectRoleEntry, _ int) []string {
+			if role.People == nil {
+				return nil
+			}
+
+			return lo.Compact([]string{role.People.ViaPackage, role.People.Package})
+		})
+	})
+
+	imports := lo.Map(lo.Without(lo.Uniq(needed), carried...), func(pkg string, _ int) string {
+		return data.EntPackage + "/" + pkg
+	})
+
+	slices.Sort(imports)
+
+	return imports
 }
 
 // fieldWorkflowEligible reports whether a field carries a non-marker workflow-eligible annotation.
@@ -653,6 +900,9 @@ func buildEntityField(node *gen.Type, field *gen.Field, integrationFields map[st
 		WorkflowEligible:   eligible,
 		MatchKey:           fieldMatchKey(field),
 		Clearable:          field.Optional || field.Nillable,
+		Optional:           field.Optional,
+		Immutable:          field.Immutable,
+		MutationSet:        field.MutationSet(),
 		WebhookPayload:     fieldWebhookPayload(field),
 		Projectable:        fieldProjectable(field),
 		TaskRules:          taskRules,
@@ -726,6 +976,11 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 		registeredSchemas = append(registeredSchemas, node.Name)
 	}
 
+	peopleSources, err := collectPeopleSources(g)
+	if err != nil {
+		return EntityData{}, err
+	}
+
 	for _, node := range g.Nodes {
 		if !slices.Contains(registeredSchemas, node.Name) {
 			continue
@@ -744,6 +999,7 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 		}
 
 		_, orgOwned := node.Annotations[entx.OrgOwnedSchemaName]
+		_, directWrite := node.Annotations[entx.DirectWriteAnnotationName]
 
 		ownerField, err := schemaOwnerField(node)
 		if err != nil {
@@ -758,6 +1014,7 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 			OrgOwned:              orgOwned,
 			HasCreate:             hasCreate,
 			HasUpdate:             hasUpdate,
+			DirectWrite:           directWrite,
 			PredicatePackage:      predAlias,
 			PredicateImport:       predImport,
 			OwnerField:            ownerField,
@@ -915,6 +1172,13 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 			slices.ContainsFunc(entitySchema.ObjectFields, func(f EntityField) bool { return f.WorkflowEligible }) ||
 			slices.ContainsFunc(entitySchema.Edges, func(e EntityEdge) bool { return e.WorkflowEligible })
 
+		// the creator role reads created_by as a plain string
+		entitySchema.ObjectRoles = collectObjectRoles(entitySchema, slices.ContainsFunc(node.Fields, func(f *gen.Field) bool {
+			return f.Name == createdByFieldName && !f.Nillable
+		}))
+
+		entitySchema.ObjectRoles = append(entitySchema.ObjectRoles, collectPeopleRoles(entitySchema, peopleSources)...)
+
 		if hasCreate {
 			entitySchema.CreateInputType = "Create" + node.Name + "Input"
 		}
@@ -957,6 +1221,8 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 	})
 
 	markLinkTargets(&data)
+
+	data.PeopleImports = peopleImports(data)
 
 	if err := collectSchemaMetadata(g, &data); err != nil {
 		return EntityData{}, err
@@ -1226,6 +1492,7 @@ func generateEntityFiles(outputDir string, data EntityData) error {
 		{name: "entity_mutation_events", filename: "entity_mutation_events.go"},
 		{name: "entity_listener", filename: "entity_listener.go"},
 		{name: "entity_notification", filename: "entity_notification.go"},
+		{name: "entity_targets", filename: "entity_targets.go"},
 	}
 
 	for _, filename := range []string{"entity_handlers.go"} {
