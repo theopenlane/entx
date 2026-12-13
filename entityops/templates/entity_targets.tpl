@@ -31,7 +31,7 @@ import (
 	"{{ .EntPackage }}/predicate"
 	user "{{ .EntPackage }}/user"
 {{- range .Schemas }}
-{{- if and .ObjectRoles .PredicateImport (ne .Name "User") (ne .Name "Group") }}
+{{- if and .ObjectRoles .PredicateImport (ne .Name "User") (ne .Name "Group") (ne .Name "OrgMembership") }}
 	"{{ .PredicateImport }}"
 {{- end }}
 {{- end }}
