@@ -234,10 +234,10 @@ func RecipientsFromField(fieldName string) func(Invocation, MutationPayload, jso
 	}
 }
 
-// notificationVars builds the template render context for one notification emission: the
+// NotificationVars builds the template render context for one notification emission: the
 // schema label, display name, entity identity, upper-snake object type, and the loaded row
 // decoded under Entity
-func notificationVars(schema *Schema, payload MutationPayload, row json.RawMessage) map[string]any {
+func NotificationVars(schema *Schema, payload MutationPayload, row json.RawMessage) map[string]any {
 	entity, _ := jsonx.Decode[map[string]any](row)
 
 	return map[string]any{
@@ -398,7 +398,7 @@ func notifyHandler(listener MutationListener) func(Invocation, MutationPayload) 
 			return nil
 		}
 {{ if .IntegrationTypesPackage }}
-		input, err := Notify(inv.Context, inv.Client, inv.Schema, row, recipients, spec.Content, notificationVars(inv.Schema, payload, row))
+		input, err := Notify(inv.Context, inv.Client, inv.Schema, row, recipients, spec.Content, NotificationVars(inv.Schema, payload, row))
 		if err != nil {
 			return err
 		}
@@ -409,7 +409,7 @@ func notifyHandler(listener MutationListener) func(Invocation, MutationPayload) 
 
 		return nil
 {{- else }}
-		_, err = Notify(inv.Context, inv.Client, inv.Schema, row, recipients, spec.Content, notificationVars(inv.Schema, payload, row))
+		_, err = Notify(inv.Context, inv.Client, inv.Schema, row, recipients, spec.Content, NotificationVars(inv.Schema, payload, row))
 
 		return err
 {{- end }}
