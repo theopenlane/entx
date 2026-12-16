@@ -103,6 +103,9 @@ var PeopleEdgeAnnotationName = "OPENLANE_PEOPLE_EDGE"
 // DirectWriteAnnotationName is the annotation name for schemas entityops writes without GraphQL mutation inputs
 var DirectWriteAnnotationName = "OPENLANE_DIRECT_WRITE"
 
+// UsageLimitedAnnotationName is the annotation name for schemas whose rows a usage limit can cap
+var UsageLimitedAnnotationName = "OPENLANE_USAGE_LIMITED"
+
 // BulkCreateAnnotationName is the annotation to determine if to sequentially create
 // bulk items or use the bulk builders.
 var BulkCreateAnnotationName = "OPENLANE_BULK_CREATE_METHOD"
@@ -325,6 +328,9 @@ type PeopleEdgeAnnotation struct{}
 // DirectWriteAnnotation marks a schema with no GraphQL create or update input whose rows entityops still creates and updates, such as a workflow instance
 type DirectWriteAnnotation struct{}
 
+// UsageLimitedAnnotation marks a schema whose rows a usage limit can cap, such as vulnerabilities per organization
+type UsageLimitedAnnotation struct{}
+
 // FGACrudAnnotation marks the crud operations that are allowed for the schema to generate crud tuples
 // If this annotation is not added, it uses the default based on annotations and policies on the schema
 type FGACrudAnnotation struct {
@@ -476,6 +482,11 @@ func (a PeopleEdgeAnnotation) Name() string {
 // Name returns the name of the DirectWriteAnnotation
 func (a DirectWriteAnnotation) Name() string {
 	return DirectWriteAnnotationName
+}
+
+// Name returns the name of the UsageLimitedAnnotation
+func (a UsageLimitedAnnotation) Name() string {
+	return UsageLimitedAnnotationName
 }
 
 // Name returns the name of the FGACrudAnnotation
@@ -696,6 +707,11 @@ func PeopleEdge() PeopleEdgeAnnotation {
 // DirectWrite marks a schema entityops creates and updates without GraphQL mutation inputs
 func DirectWrite() DirectWriteAnnotation {
 	return DirectWriteAnnotation{}
+}
+
+// UsageLimited marks a schema whose rows a usage limit can cap
+func UsageLimited() UsageLimitedAnnotation {
+	return UsageLimitedAnnotation{}
 }
 
 // QueryGenSkip sets whether the query generation should be skipped for this type

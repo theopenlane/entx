@@ -1306,7 +1306,7 @@ func TestListenerAccepts(t *testing.T) {
 	require.Contains(t, listener, "func (listener MutationListener) Validate() error")
 	require.NotContains(t, listener, "func (listener MutationListener) validate()")
 	require.Contains(t, listener, "func (listener MutationListener) Accepts(payload MutationPayload) bool")
-	require.Contains(t, listener, "return listener.Accepts(payload)")
+	require.Contains(t, listener, "return listener.ownedBy(ctx) && listener.Accepts(payload)")
 	require.Contains(t, listener, "listener.Schema.EdgeByName(name)")
 	require.Contains(t, listener, "!lo.SomeBy(listener.Fields, payload.FieldChanged) && !lo.Some(payload.ChangedEdges, listener.Edges)")
 }
@@ -1318,7 +1318,7 @@ func TestNotificationEmission(t *testing.T) {
 	notification := renderTemplate(t, "entity_notification", data)
 	require.Contains(t, notification, "func CreateNotifications(ctx context.Context, client *generated.Client, recipients []string, input *generated.CreateNotificationInput, notificationID ...string) error")
 	require.Contains(t, notification, "func Notify(ctx context.Context, client *generated.Client, schema *Schema, row json.RawMessage, recipients []string, content NotificationContent, vars map[string]any) (*generated.CreateNotificationInput, error)")
-	require.Contains(t, notification, "_, err = Notify(inv.Context, inv.Client, inv.Schema, row, recipients, spec.Content, notificationVars(inv.Schema, payload, row))")
+	require.Contains(t, notification, "_, err = Notify(inv.Context, inv.Client, inv.Schema, row, recipients, spec.Content, NotificationVars(inv.Schema, payload, row))")
 	require.Contains(t, notification, "func OrgUserIDsByRole(ctx context.Context, client *generated.Client, orgID string, roles ...enums.Role) ([]string, error)")
 	require.Contains(t, notification, "func UserGroupIDs(ctx context.Context, client *generated.Client, userID string) ([]string, error)")
 	require.Contains(t, notification, "func UserEmails(ctx context.Context, client *generated.Client, userIDs []string) ([]string, error)")
@@ -1326,7 +1326,7 @@ func TestNotificationEmission(t *testing.T) {
 	data.IntegrationTypesPackage = "example.com/app/integrations/types"
 
 	notification = renderTemplate(t, "entity_notification", data)
-	require.Contains(t, notification, "input, err := Notify(inv.Context, inv.Client, inv.Schema, row, recipients, spec.Content, notificationVars(inv.Schema, payload, row))")
+	require.Contains(t, notification, "input, err := Notify(inv.Context, inv.Client, inv.Schema, row, recipients, spec.Content, NotificationVars(inv.Schema, payload, row))")
 	require.Contains(t, notification, "dispatchEmails(inv, payload, row, spec, recipients, input.Title, input.Body, input.Data)")
 }
 

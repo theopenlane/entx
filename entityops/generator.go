@@ -114,6 +114,8 @@ type EntitySchema struct {
 	DirectWrite bool
 	// SelfAccess indicates that FGA checks target the object itself.
 	SelfAccess bool
+	// UsageLimited indicates a usage limit can cap the schema's rows, so its usage measure is generated
+	UsageLimited bool
 	// PredicatePackage is the ent predicate package alias (lowercase schema name)
 	PredicatePackage string
 	// PredicateImport is the ent predicate package import path
@@ -1003,6 +1005,7 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 
 		_, orgOwned := node.Annotations[entx.OrgOwnedSchemaName]
 		_, directWrite := node.Annotations[entx.DirectWriteAnnotationName]
+		_, usageLimited := node.Annotations[entx.UsageLimitedAnnotationName]
 
 		ownerField, err := schemaOwnerField(node)
 		if err != nil {
@@ -1018,6 +1021,7 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 			HasCreate:             hasCreate,
 			HasUpdate:             hasUpdate,
 			DirectWrite:           directWrite,
+			UsageLimited:          usageLimited,
 			PredicatePackage:      predAlias,
 			PredicateImport:       predImport,
 			OwnerField:            ownerField,
