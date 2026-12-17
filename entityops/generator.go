@@ -1414,6 +1414,22 @@ func collectFieldMarkers(node *gen.Type) (schemaFieldMarkers, error) {
 		}
 	}
 
+	singular := gen.Funcs["singular"].(func(string) string)
+
+	for _, e := range node.Edges {
+		if _, ok := e.Annotations[entx.AnonymousFieldAnnotationName]; !ok {
+			continue
+		}
+
+		// a unique edge has the same input name on create and update, so allowing it would let
+		// anonymous callers relink the row; a non-unique edge only has this name on create
+		if e.Unique {
+			return markers, fmt.Errorf("%w: %s.%s", ErrAnonymousEdgeUnique, node.Name, e.Name)
+		}
+
+		markers.anonymous = append(markers.anonymous, camel(singular(e.Name))+"IDs")
+	}
+
 	return markers, nil
 }
 
