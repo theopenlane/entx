@@ -21,6 +21,7 @@ import (
 	"golang.org/x/tools/imports"
 
 	"github.com/theopenlane/entx"
+	"github.com/theopenlane/iam/entfga"
 )
 
 //go:embed templates/*
@@ -111,6 +112,8 @@ type EntitySchema struct {
 	UpdateInputType string
 	// DirectWrite indicates Create and Update closures set fields on the mutation where no input type is generated
 	DirectWrite bool
+	// SelfAccess indicates that FGA checks target the object itself.
+	SelfAccess bool
 	// PredicatePackage is the ent predicate package alias (lowercase schema name)
 	PredicatePackage string
 	// PredicateImport is the ent predicate package import path
@@ -1025,6 +1028,15 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 			HasSourceInstanceID:   hasField(schema, sourceInstanceIDFieldName),
 			HasSourceKey:          hasField(schema, sourceKeyFieldName),
 			HasUpdatedAt:          hasField(schema, updatedAtFieldName),
+		}
+
+		var authz entfga.Annotations
+		if rawAnnotation, ok := node.Annotations[authz.Name()]; ok {
+			if err := entx.DecodeAnnotation(rawAnnotation, &authz); err != nil {
+				return EntityData{}, fmt.Errorf("decode authorization annotation on %s: %w", node.Name, err)
+			}
+
+			entitySchema.SelfAccess = authz.ObjectType == ""
 		}
 
 		schemaRules, err := schemaTaskRules(schema)
