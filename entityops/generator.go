@@ -94,10 +94,6 @@ type ApprovalSpecEntry struct {
 
 // EntitySchema represents one schema's metadata for entity operations generation
 type EntitySchema struct {
-	// CreateByClone identifies the fields and edges available for mutation.
-	CreateByClone *entgql.MutationDescriptor
-	// UpdateByClone identifies the fields and edges available for mutation.
-	UpdateByClone *entgql.MutationDescriptor
 	// Name is the PascalCase schema name (e.g., "ActionPlan")
 	Name string
 	// Snake is the snake_case form (e.g., "action_plan")
@@ -1196,17 +1192,10 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 		entitySchema.ObjectRoles = append(entitySchema.ObjectRoles, collectPeopleRoles(entitySchema, peopleSources)...)
 
 		if hasCreate {
-			entitySchema.CreateByClone = &entgql.MutationDescriptor{
-				Type:     node,
-				IsCreate: true,
-			}
 			entitySchema.CreateInputType = "Create" + node.Name + "Input"
 		}
 
 		if hasUpdate {
-			entitySchema.UpdateByClone = &entgql.MutationDescriptor{
-				Type: node,
-			}
 			entitySchema.UpdateInputType = "Update" + node.Name + "Input"
 		}
 
@@ -1518,7 +1507,6 @@ func generateEntityFiles(outputDir string, data EntityData) error {
 	}
 
 	specs := []templateSpec{
-		{name: "entity_clone", filename: "entity_clone.go"},
 		{name: "entity_schema", filename: "entity_schema.go"},
 		{name: "entity_errors", filename: "entity_errors.go"},
 		{name: "entity_registry", filename: "entity_registry.go"},
