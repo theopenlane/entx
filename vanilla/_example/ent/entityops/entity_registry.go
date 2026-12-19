@@ -113,6 +113,8 @@ type RowCleanup func(ctx context.Context, id string) error
 // closures are emitted only for schemas whose capabilities can reach them and are nil otherwise
 type Schema struct {
 	SchemaDescriptor
+	// SelfAccess is a boolean that checks if the FGA permissions are on the actual object itself.
+	SelfAccess bool
 	// Create creates a new entity from a JSON input and returns the entity ID; emitted only for
 	// integration-mapped and catalog schemas, whose ingest upsert and adopt are the sole callers
 	Create func(ctx context.Context, client *generated.Client, input json.RawMessage) (string, error)
