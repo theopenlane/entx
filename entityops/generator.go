@@ -21,6 +21,7 @@ import (
 	"golang.org/x/tools/imports"
 
 	"github.com/theopenlane/entx"
+	"github.com/theopenlane/iam/entfga"
 )
 
 //go:embed templates/*
@@ -93,6 +94,10 @@ type ApprovalSpecEntry struct {
 
 // EntitySchema represents one schema's metadata for entity operations generation
 type EntitySchema struct {
+	// CreateByClone identifies the fields and edges available for mutation.
+	CreateByClone *entgql.MutationDescriptor
+	// UpdateByClone identifies the fields and edges available for mutation.
+	UpdateByClone *entgql.MutationDescriptor
 	// Name is the PascalCase schema name (e.g., "ActionPlan")
 	Name string
 	// Snake is the snake_case form (e.g., "action_plan")
@@ -111,6 +116,8 @@ type EntitySchema struct {
 	UpdateInputType string
 	// DirectWrite indicates Create and Update closures set fields on the mutation where no input type is generated
 	DirectWrite bool
+	// SelfAccess indicates that FGA checks target the object itself.
+	SelfAccess bool
 	// PredicatePackage is the ent predicate package alias (lowercase schema name)
 	PredicatePackage string
 	// PredicateImport is the ent predicate package import path
@@ -1027,6 +1034,15 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 			HasUpdatedAt:          hasField(schema, updatedAtFieldName),
 		}
 
+		var authz entfga.Annotations
+		if rawAnnotation, ok := node.Annotations[authz.Name()]; ok {
+			if err := entx.DecodeAnnotation(rawAnnotation, &authz); err != nil {
+				return EntityData{}, fmt.Errorf("decode authorization annotation on %s: %w", node.Name, err)
+			}
+
+			entitySchema.SelfAccess = authz.ObjectType == ""
+		}
+
 		schemaRules, err := schemaTaskRules(schema)
 		if err != nil {
 			return EntityData{}, fmt.Errorf("decode schema task rule annotation on %s: %w", node.Name, err)
@@ -1180,10 +1196,17 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 		entitySchema.ObjectRoles = append(entitySchema.ObjectRoles, collectPeopleRoles(entitySchema, peopleSources)...)
 
 		if hasCreate {
+			entitySchema.CreateByClone = &entgql.MutationDescriptor{
+				Type:     node,
+				IsCreate: true,
+			}
 			entitySchema.CreateInputType = "Create" + node.Name + "Input"
 		}
 
 		if hasUpdate {
+			entitySchema.UpdateByClone = &entgql.MutationDescriptor{
+				Type: node,
+			}
 			entitySchema.UpdateInputType = "Update" + node.Name + "Input"
 		}
 
@@ -1495,6 +1518,7 @@ func generateEntityFiles(outputDir string, data EntityData) error {
 	}
 
 	specs := []templateSpec{
+		{name: "entity_clone", filename: "entity_clone.go"},
 		{name: "entity_schema", filename: "entity_schema.go"},
 		{name: "entity_errors", filename: "entity_errors.go"},
 		{name: "entity_registry", filename: "entity_registry.go"},
