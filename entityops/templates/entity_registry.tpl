@@ -96,6 +96,33 @@ type CatalogCapability struct {
 	unlink func(ctx context.Context, client *generated.Client, id string) error
 	// unlinkAll clears the catalog pointer on every row pointing at a catalog row
 	unlinkAll func(ctx context.Context, client *generated.Client, catalogID string) (int, error)
+	// appended reports whether the mutation appends to a catalog field
+	appended func(m ent.Mutation) bool
+	// linked reports whether any row the mutation targets points at a catalog row
+	linked func(ctx context.Context, m ent.Mutation) (bool, error)
+}
+
+// GuardCatalogLinked rejects a non-internal mutation that changes a catalog field on a row still linked to a catalog row
+func (s *Schema) GuardCatalogLinked(ctx context.Context, m ent.Mutation) error {
+	if s.Catalog == nil || auth.IsInternalRequest(ctx) {
+		return nil
+	}
+
+	changed := append(m.Fields(), m.ClearedFields()...)
+	if !lo.Some(changed, s.CatalogFields()) && !s.Catalog.appended(m) {
+		return nil
+	}
+
+	linked, err := s.Catalog.linked(ctx, m)
+	if err != nil {
+		return err
+	}
+
+	if linked {
+		return ErrCatalogLinked
+	}
+
+	return nil
 }
 
 // CatalogFields returns the source-managed field names
@@ -2827,6 +2854,37 @@ func init() {
 		}
 
 		return len(copies), nil
+	}
+{{- if $schema.CatalogAppended }}
+	Schema{{ $schema.Name }}.Catalog.appended = func(m ent.Mutation) bool {
+		mutation, ok := m.(*generated.{{ $schema.Name }}Mutation)
+		if !ok {
+			return false
+		}
+{{- range $schema.CatalogAppended }}
+
+		if _, ok := mutation.{{ . }}(); ok {
+			return true
+		}
+{{- end }}
+
+		return false
+	}
+{{- else }}
+	Schema{{ $schema.Name }}.Catalog.appended = func(ent.Mutation) bool { return false }
+{{- end }}
+	Schema{{ $schema.Name }}.Catalog.linked = func(ctx context.Context, m ent.Mutation) (bool, error) {
+		mutation, ok := m.(*generated.{{ $schema.Name }}Mutation)
+		if !ok {
+			return false, nil
+		}
+
+		ids, err := mutation.IDs(ctx)
+		if err != nil {
+			return false, err
+		}
+
+		return mutation.Client().{{ $schema.Name }}.Query().Where({{ $pkg }}.IDIn(ids...), {{ $pkg }}.{{ $pointer }}NotNil()).Exist(ctx)
 	}
 {{- end }}
 {{- end }}

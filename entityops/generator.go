@@ -20,8 +20,9 @@ import (
 	"github.com/stoewer/go-strcase"
 	"golang.org/x/tools/imports"
 
-	"github.com/theopenlane/entx"
 	"github.com/theopenlane/iam/entfga"
+
+	"github.com/theopenlane/entx"
 )
 
 //go:embed templates/*
@@ -187,6 +188,8 @@ type EntitySchema struct {
 	CatalogPointer string
 	// CatalogFields lists the snake_case fields copied from a catalog row on adopt and refresh
 	CatalogFields []string
+	// CatalogAppended lists the mutation methods reporting values appended to a catalog field
+	CatalogAppended []string
 	// HasCatalog reports whether the schema declares a catalog edge
 	HasCatalog bool
 	// ObjectRoles are the schema's object roles: its edges to User and Group plus its creator
@@ -1077,6 +1080,10 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 
 			if entityField.SourceManaged {
 				entitySchema.CatalogFields = append(entitySchema.CatalogFields, entityField.Snake)
+
+				if field.SupportsMutationAppend() {
+					entitySchema.CatalogAppended = append(entitySchema.CatalogAppended, field.MutationAppended())
+				}
 			}
 
 			if entityField.SourceManaged && !fieldCatalogManagedDirective(field) {

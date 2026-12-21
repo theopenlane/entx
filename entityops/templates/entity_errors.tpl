@@ -89,6 +89,8 @@ var (
 	ErrCatalogUnsupported = errors.New("entityops: catalog unsupported")
 	// ErrCatalogRowNotFound indicates no visible system-owned catalog row has the id
 	ErrCatalogRowNotFound = errors.New("entityops: catalog row not found")
+	// ErrCatalogLinked indicates a catalog-managed field was edited on a row still linked to a catalog row
+	ErrCatalogLinked = errors.New("entityops: row is linked to the catalog, unlink it before editing catalog-managed fields")
 	// ErrTargetKeyNotFound indicates the object-role key is not supported by the schema
 	ErrTargetKeyNotFound = errors.New("entityops: object target key not found")
 	// ErrNotificationIDMultipleRecipients indicates a fixed id was given with several recipients
