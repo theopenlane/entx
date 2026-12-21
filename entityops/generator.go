@@ -21,6 +21,7 @@ import (
 	"golang.org/x/tools/imports"
 
 	"github.com/theopenlane/entx"
+	"github.com/theopenlane/iam/entfga"
 )
 
 //go:embed templates/*
@@ -111,6 +112,8 @@ type EntitySchema struct {
 	UpdateInputType string
 	// DirectWrite indicates Create and Update closures set fields on the mutation where no input type is generated
 	DirectWrite bool
+	// SelfAccess indicates that FGA checks target the object itself.
+	SelfAccess bool
 	// PredicatePackage is the ent predicate package alias (lowercase schema name)
 	PredicatePackage string
 	// PredicateImport is the ent predicate package import path
@@ -1027,6 +1030,15 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 			HasUpdatedAt:          hasField(schema, updatedAtFieldName),
 		}
 
+		var authz entfga.Annotations
+		if rawAnnotation, ok := node.Annotations[authz.Name()]; ok {
+			if err := entx.DecodeAnnotation(rawAnnotation, &authz); err != nil {
+				return EntityData{}, fmt.Errorf("decode authorization annotation on %s: %w", node.Name, err)
+			}
+
+			entitySchema.SelfAccess = authz.ObjectType == ""
+		}
+
 		schemaRules, err := schemaTaskRules(schema)
 		if err != nil {
 			return EntityData{}, fmt.Errorf("decode schema task rule annotation on %s: %w", node.Name, err)
@@ -1412,6 +1424,22 @@ func collectFieldMarkers(node *gen.Type) (schemaFieldMarkers, error) {
 		if _, ok := f.Annotations[entx.AnonymousFieldAnnotationName]; ok {
 			markers.anonymous = append(markers.anonymous, camel(f.Name))
 		}
+	}
+
+	singular := gen.Funcs["singular"].(func(string) string)
+
+	for _, e := range node.Edges {
+		if _, ok := e.Annotations[entx.AnonymousFieldAnnotationName]; !ok {
+			continue
+		}
+
+		// a unique edge has the same input name on create and update, so allowing it would let
+		// anonymous callers relink the row; a non-unique edge only has this name on create
+		if e.Unique {
+			return markers, fmt.Errorf("%w: %s.%s", ErrAnonymousEdgeUnique, node.Name, e.Name)
+		}
+
+		markers.anonymous = append(markers.anonymous, camel(singular(e.Name))+"IDs")
 	}
 
 	return markers, nil

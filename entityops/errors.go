@@ -67,3 +67,6 @@ var ErrPeopleEdgeConflict = errors.New("entityops: schema declares multiple peop
 
 // ErrPeopleEdgeInvalid indicates a people edge leads to neither users nor rows carrying a person email, or sits beside a person email without being a single user
 var ErrPeopleEdgeInvalid = errors.New("entityops: people edge must lead to users or to a schema with a person email, and be a single user edge on a schema with its own person email")
+
+// ErrAnonymousEdgeUnique indicates a unique edge is marked anonymous, its input exists on update as well as create
+var ErrAnonymousEdgeUnique = errors.New("entityops: anonymous edges must not be unique")

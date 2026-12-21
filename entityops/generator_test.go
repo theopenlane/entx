@@ -27,6 +27,10 @@ func TestCollectAnonymousFields(t *testing.T) {
 			{Name: "trust_center_id", Annotations: anon},
 			{Name: "verified_email"},
 		},
+		Edges: []*gen.Edge{
+			{Name: "trust_center_docs", Annotations: anon},
+			{Name: "events"},
+		},
 	}
 
 	markers, err := collectFieldMarkers(node)
@@ -34,7 +38,10 @@ func TestCollectAnonymousFields(t *testing.T) {
 
 	schema := &EntitySchema{}
 	require.NoError(t, applyFieldMarkers(schema, node.Name, markers))
-	require.Equal(t, []string{"email", "trustCenterID"}, schema.AnonymousInputFields)
+	require.Equal(t, []string{"email", "trustCenterID", "trustCenterDocIDs"}, schema.AnonymousInputFields)
+
+	_, err = collectFieldMarkers(&gen.Type{Name: "Widget", Edges: []*gen.Edge{{Name: "template", Unique: true, Annotations: anon}}})
+	require.ErrorIs(t, err, ErrAnonymousEdgeUnique)
 
 	markers, err = collectFieldMarkers(&gen.Type{Name: "Widget", Fields: []*gen.Field{{Name: "name"}}})
 	require.NoError(t, err)
