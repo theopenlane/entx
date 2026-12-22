@@ -278,7 +278,7 @@ type TargetSelector struct {
 	Schema SchemaDescriptor `json:"schema"`
 	// SourceSchema is the schema of the source entity in SourceContext; when set, SelectTargets binds
 	// "source" as that schema's native projection type so source-aware expressions resolve typed fields
-	SourceSchema SchemaDescriptor `json:"source_schema,omitempty" jsonschema:"-"`
+	SourceSchema SchemaDescriptor `json:"source_schema,omitzero" jsonschema:"-"`
 	// KeyMatch, when set, resolves candidates with an indexed key query before any Expression filtering
 	KeyMatch *KeyMatch `json:"key_match,omitempty"`
 	// Unique reports whether the edge this selector resolves for sets a single target

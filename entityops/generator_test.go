@@ -175,6 +175,41 @@ func TestCapabilityGatedEmission(t *testing.T) {
 	require.NotContains(t, projections, "NoteProjection")
 }
 
+// TestWorkflowEnabledEmission verifies a workflow-eligible schema gets its key lookup only when workflow-enabled
+func TestWorkflowEnabledEmission(t *testing.T) {
+	workflowSchema := func(name string, enabled bool) EntitySchema {
+		lower := strings.ToLower(name)
+
+		return EntitySchema{
+			Name: name, Snake: lower, Lower: lower, Plural: lower + "s",
+			HasCreate: true, HasUpdate: true, OwnerField: "owner_id", SystemScoped: true,
+			CreateInputType: "Create" + name + "Input", UpdateInputType: "Update" + name + "Input",
+			PredicatePackage: lower, PredicateImport: "example.com/app/ent/generated/" + lower,
+			WorkflowEligible: true,
+			WorkflowEnabled:  enabled,
+			ObjectFields:     []EntityField{{Name: "RefCode", Snake: "ref_code", Type: "string", MatchKey: true, Projectable: true, WorkflowEligible: true}},
+		}
+	}
+
+	data := EntityData{
+		PackageName:  "entityops",
+		EntPackage:   "example.com/app/ent/generated",
+		GalaPackage:  "example.com/app/pkg/gala",
+		JsonxPackage: "example.com/app/pkg/jsonx",
+		LogxPackage:  "example.com/app/pkg/logx",
+		CelxPackage:  "example.com/app/pkg/celx",
+		MapxPackage:  "example.com/app/pkg/mapx",
+		Schemas:      []EntitySchema{workflowSchema("Control", true), workflowSchema("Risk", false)},
+	}
+
+	registry := renderTemplate(t, "entity_registry", data)
+
+	require.Contains(t, registry, "SchemaControl.QueryByKey = func")
+	require.Contains(t, registry, "func ownerScopeControl(ownerID string) predicate.Control")
+	require.NotContains(t, registry, "SchemaRisk.QueryByKey")
+	require.NotContains(t, registry, "ownerScopeRisk")
+}
+
 // TestDirectWriteEmission verifies a direct-write schema without input types gets closures that set fields on the mutation
 func TestDirectWriteEmission(t *testing.T) {
 	data := EntityData{

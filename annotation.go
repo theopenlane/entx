@@ -106,6 +106,9 @@ var DirectWriteAnnotationName = "OPENLANE_DIRECT_WRITE"
 // UsageLimitedAnnotationName is the annotation name for schemas whose rows a usage limit can cap
 var UsageLimitedAnnotationName = "OPENLANE_USAGE_LIMITED"
 
+// WorkflowEnabledAnnotationName is the annotation name for schemas that get workflow lookups and activity fields generated
+var WorkflowEnabledAnnotationName = "OPENLANE_WORKFLOW_ENABLED"
+
 // BulkCreateAnnotationName is the annotation to determine if to sequentially create
 // bulk items or use the bulk builders.
 var BulkCreateAnnotationName = "OPENLANE_BULK_CREATE_METHOD"
@@ -331,6 +334,9 @@ type DirectWriteAnnotation struct{}
 // UsageLimitedAnnotation marks a schema whose rows a usage limit can cap, such as vulnerabilities per organization
 type UsageLimitedAnnotation struct{}
 
+// WorkflowEnabledAnnotation marks a workflow-eligible schema that gets workflow lookups and activity fields generated
+type WorkflowEnabledAnnotation struct{}
+
 // FGACrudAnnotation marks the crud operations that are allowed for the schema to generate crud tuples
 // If this annotation is not added, it uses the default based on annotations and policies on the schema
 type FGACrudAnnotation struct {
@@ -487,6 +493,11 @@ func (a DirectWriteAnnotation) Name() string {
 // Name returns the name of the UsageLimitedAnnotation
 func (a UsageLimitedAnnotation) Name() string {
 	return UsageLimitedAnnotationName
+}
+
+// Name returns the name of the WorkflowEnabledAnnotation
+func (a WorkflowEnabledAnnotation) Name() string {
+	return WorkflowEnabledAnnotationName
 }
 
 // Name returns the name of the FGACrudAnnotation
@@ -712,6 +723,11 @@ func DirectWrite() DirectWriteAnnotation {
 // UsageLimited marks a schema whose rows a usage limit can cap
 func UsageLimited() UsageLimitedAnnotation {
 	return UsageLimitedAnnotation{}
+}
+
+// WorkflowEnabled marks a workflow-eligible schema that gets workflow lookups and activity fields generated
+func WorkflowEnabled() WorkflowEnabledAnnotation {
+	return WorkflowEnabledAnnotation{}
 }
 
 // QueryGenSkip sets whether the query generation should be skipped for this type

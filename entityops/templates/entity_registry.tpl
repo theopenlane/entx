@@ -136,7 +136,7 @@ type Schema struct {
 	Query func(ctx context.Context, client *generated.Client, orgID string) ([]json.RawMessage, error)
 	// QueryByKey returns entities of this schema within an organization whose given snake_case
 	// field matches any of the provided values, pushing the predicate into the database; emitted
-	// only for integration-mapped schemas, link-rule targets and workflow-eligible schemas with match-key columns
+	// only for integration-mapped schemas, link-rule targets and workflow-enabled schemas with match-key columns
 	QueryByKey func(ctx context.Context, client *generated.Client, orgID string, field string, values []string) ([]json.RawMessage, error)
 	// OwnerField is the snake_case foreign-key field of the owner edge, empty for schemas without an owner
 	OwnerField string
@@ -2567,7 +2567,7 @@ func init() {
 {{- end }}
 {{- $hasMatchKey := false }}
 {{- range $schema.ObjectFields }}{{- if .MatchKey }}{{- $hasMatchKey = true }}{{- end }}{{- end }}
-{{- if and $schema.OwnerField $hasMatchKey (or $schema.IntegrationMapped $schema.LinkTarget $schema.WorkflowEligible) }}
+{{- if and $schema.OwnerField $hasMatchKey (or $schema.IntegrationMapped $schema.LinkTarget $schema.WorkflowEnabled) }}
 	Schema{{ $schema.Name }}.QueryByKey = func(ctx context.Context, client *generated.Client, orgID string, field string, values []string) ([]json.RawMessage, error) {
 		ref := SchemaRef{Schema: "{{ $schema.Snake }}", Operation: refOpQuery}
 
@@ -2953,7 +2953,7 @@ func init() {
 	}
 }
 {{- range $schema := .Schemas }}
-{{- if or $schema.HasCatalog (and $schema.SystemScoped (or $schema.IntegrationMapped $schema.LinkTarget $schema.WorkflowEligible)) }}
+{{- if or $schema.HasCatalog (and $schema.SystemScoped (or $schema.IntegrationMapped $schema.LinkTarget $schema.WorkflowEnabled)) }}
 
 // ownerScope{{ $schema.Name }} scopes a {{ $schema.Snake }} query to one organization, or to system-owned rows when ownerID is empty
 func ownerScope{{ $schema.Name }}(ownerID string) predicate.{{ $schema.Name }} {

@@ -58,6 +58,11 @@ func TestDirectWriteAnnotation(t *testing.T) {
 	assert.Equal(t, DirectWriteAnnotationName, DirectWrite().Name())
 }
 
+// TestWorkflowEnabledAnnotation verifies the workflow enabled marker name
+func TestWorkflowEnabledAnnotation(t *testing.T) {
+	assert.Equal(t, WorkflowEnabledAnnotationName, WorkflowEnabled().Name())
+}
+
 func TestExportableAnnotation(t *testing.T) {
 	ea := &Exportable{}
 

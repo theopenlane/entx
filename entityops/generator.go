@@ -140,6 +140,8 @@ type EntitySchema struct {
 	Edges []EntityEdge
 	// WorkflowEligible indicates the schema participates in workflows via eligible fields or edges
 	WorkflowEligible bool
+	// WorkflowEnabled indicates a workflow-eligible schema carries the workflow-enabled annotation
+	WorkflowEnabled bool
 	// IntegrationMapped indicates the schema participates in integration ingest mapping
 	IntegrationMapped bool
 	// LinkTarget indicates the schema is an edge target of an integration-mapped schema, making it
@@ -622,6 +624,29 @@ func edgeWorkflowEligible(edge *gen.Edge) (bool, error) {
 	return ann.Eligible, nil
 }
 
+// WorkflowEnabled reports whether a type carries the workflow-enabled annotation and has a workflow-eligible field or edge
+func WorkflowEnabled(node *gen.Type) (bool, error) {
+	if _, ok := node.Annotations[entx.WorkflowEnabledAnnotationName]; !ok {
+		return false, nil
+	}
+
+	for _, field := range node.Fields {
+		eligible, marker, err := fieldWorkflowEligible(field)
+		if err != nil || eligible || marker {
+			return eligible || marker, err
+		}
+	}
+
+	for _, edge := range node.Edges {
+		eligible, err := edgeWorkflowEligible(edge)
+		if err != nil || eligible {
+			return eligible, err
+		}
+	}
+
+	return false, nil
+}
+
 // edgeCatalogPointer returns the foreign-key column of a CatalogEdge-annotated edge, which must be a
 // unique self edge owning its foreign key; it returns empty when the edge carries no annotation
 func edgeCatalogPointer(node *gen.Type, edge *gen.Edge) (string, error) {
@@ -1006,6 +1031,7 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 		_, orgOwned := node.Annotations[entx.OrgOwnedSchemaName]
 		_, directWrite := node.Annotations[entx.DirectWriteAnnotationName]
 		_, usageLimited := node.Annotations[entx.UsageLimitedAnnotationName]
+		_, workflowEnabled := node.Annotations[entx.WorkflowEnabledAnnotationName]
 
 		ownerField, err := schemaOwnerField(node)
 		if err != nil {
@@ -1187,6 +1213,8 @@ func collectEntityData(g *gen.Graph, c *Config) (EntityData, error) { //nolint:g
 		entitySchema.WorkflowEligible = workflowMarker ||
 			slices.ContainsFunc(entitySchema.ObjectFields, func(f EntityField) bool { return f.WorkflowEligible }) ||
 			slices.ContainsFunc(entitySchema.Edges, func(e EntityEdge) bool { return e.WorkflowEligible })
+
+		entitySchema.WorkflowEnabled = workflowEnabled && entitySchema.WorkflowEligible
 
 		// the creator role reads created_by as a plain string
 		entitySchema.ObjectRoles = collectObjectRoles(entitySchema, slices.ContainsFunc(node.Fields, func(f *gen.Field) bool {
