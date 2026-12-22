@@ -125,7 +125,7 @@ type Schema struct {
 	Query func(ctx context.Context, client *generated.Client, orgID string) ([]json.RawMessage, error)
 	// QueryByKey returns entities of this schema within an organization whose given snake_case
 	// field matches any of the provided values, pushing the predicate into the database; emitted
-	// only for integration-mapped schemas and link-rule targets with match-key columns
+	// only for integration-mapped schemas, link-rule targets and workflow-enabled schemas with match-key columns
 	QueryByKey func(ctx context.Context, client *generated.Client, orgID string, field string, values []string) ([]json.RawMessage, error)
 	// OwnerField is the snake_case foreign-key field of the owner edge, empty for schemas without an owner
 	OwnerField string
@@ -152,6 +152,9 @@ type Schema struct {
 	// DeleteBySource deletes the caller's rows matching the source filter, then runs cleanup for each deleted id when set,
 	// and returns the deleted ids, emitted only for owned schemas carrying source provenance
 	DeleteBySource func(ctx context.Context, client *generated.Client, filter SourceFilter, cleanup RowCleanup) ([]string, error)
+	// Usage measures an organization's rows for a usage limit, as a count or the sum of a field; emitted only for
+	// usage-limited schemas with an owner
+	Usage func(ctx context.Context, client *generated.Client, ownerID string, measure UsageMeasure) (float64, error)
 	// Load loads a single entity by ID and returns its JSON representation
 	Load func(ctx context.Context, client *generated.Client, entityID string) (json.RawMessage, error)
 	// LoadObject loads the native generated Ent object for consumers that require its interfaces;
@@ -675,6 +678,47 @@ func coerceTime(value any) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("%w: time from %q", ErrValueCoercion, trimmed)
 	default:
 		return time.Time{}, fmt.Errorf("%w: time from %T", ErrValueCoercion, value)
+	}
+}
+
+// usageCreatedAtColumn is the column a usage window is measured against
+const usageCreatedAtColumn = "created_at"
+
+// UsageMeasure says which of a schema's rows a usage limit measures and how
+type UsageMeasure struct {
+	// Match narrows the rows to those whose fields hold the listed values
+	Match []FieldMatch
+	// SumField is the numeric field added up, empty to count rows
+	SumField string
+	// Since limits the rows to those created at or after it, zero for the standing total
+	Since time.Time
+}
+
+// usagePredicate narrows a usage query to the rows every match accepts that were created within the window
+func usagePredicate(schema *Schema, measure UsageMeasure) func(*sql.Selector) {
+	return func(s *sql.Selector) {
+		for _, match := range measure.Match {
+			accepted := sql.Or(lo.Map(lookupColumns(schema, match.Field), func(column string, _ int) *sql.Predicate {
+				return columnLookupPredicate(s, schema, column, match.In)
+			})...)
+
+			if match.Negate {
+				accepted = sql.Not(accepted)
+			}
+
+			s.Where(accepted)
+		}
+
+		if !measure.Since.IsZero() {
+			s.Where(sql.GTE(s.C(usageCreatedAtColumn), measure.Since))
+		}
+	}
+}
+
+// usageSum adds up a column, reading no rows as zero
+func usageSum(field string) generated.AggregateFunc {
+	return func(s *sql.Selector) string {
+		return "COALESCE(SUM(" + s.C(field) + "), 0)"
 	}
 }
 
