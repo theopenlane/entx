@@ -23,11 +23,11 @@ import (
 // when Negate is set) for the listener to run
 type FieldMatch struct {
 	// Field is the snake_case mutation field the predicate reads
-	Field string
+	Field string `json:"field" jsonschema:"required,title=Field,description=Field whose new value is checked"`
 	// In is the set of accepted stringified values
-	In []string
+	In []string `json:"in" jsonschema:"required,title=Values,description=Values the new value is checked against"`
 	// Negate inverts the membership test
-	Negate bool
+	Negate bool `json:"negate,omitempty" jsonschema:"title=Negate,description=Match when the new value is none of the values"`
 }
 
 // MutationListener declares one mutation listener bound to a schema mutation topic and
@@ -56,6 +56,9 @@ type MutationListener struct {
 	// RowMatch optionally gates handling on every predicate holding against the stored row
 	// loaded after the mutation, for fields an update does not propose
 	RowMatch []FieldMatch
+	// OwnerID optionally gates handling on the mutation having been made in this organization,
+	// read from the restored caller before any row is loaded
+	OwnerID string
 	// Caller optionally replaces or augments the restored caller; it receives the restored
 	// caller (never nil) and its result is set on the context and Invocation.Caller
 	Caller func(*auth.Caller, MutationPayload) *auth.Caller
@@ -170,6 +173,17 @@ func (listener MutationListener) Accepts(payload MutationPayload) bool {
 	return true
 }
 
+// ownedBy reports whether the mutation was made in the listener's organization, true for a listener that names none
+func (listener MutationListener) ownedBy(ctx context.Context) bool {
+	if listener.OwnerID == "" {
+		return true
+	}
+
+	caller, ok := auth.CallerFromContext(ctx)
+
+	return ok && caller.OrganizationID == listener.OwnerID
+}
+
 // rowMatches reports whether every row predicate holds against the loaded row, stringifying
 // values the same way proposed-value matches do so booleans and numbers compare as written
 func (listener MutationListener) rowMatches(row json.RawMessage) bool {
@@ -224,8 +238,8 @@ func (listener MutationListener) Definition() gala.Definition[MutationPayload] {
 		Name:       listener.Name(),
 		Operations: operations,
 		Priority:   listener.Priority,
-		Gate: func(_ context.Context, payload MutationPayload) bool {
-			return listener.Accepts(payload)
+		Gate: func(ctx context.Context, payload MutationPayload) bool {
+			return listener.ownedBy(ctx) && listener.Accepts(payload)
 		},
 		Caller:      listener.Caller,
 		ContextKeys: listener.ContextKeys,

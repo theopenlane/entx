@@ -28,6 +28,8 @@ type SchemaDescriptor struct {
 	Plural string `json:"-"`
 	// WorkflowEligible reports whether this schema participates in workflow operations
 	WorkflowEligible bool `json:"-"`
+	// UsageLimited reports whether a usage limit can cap this schema's rows
+	UsageLimited bool `json:"-"`
 }
 
 // String returns the PascalCase canonical name
@@ -66,6 +68,11 @@ func (d SchemaDescriptor) IsZero() bool {
 // MarshalJSON serializes the descriptor as its snake_case form
 func (d SchemaDescriptor) MarshalJSON() ([]byte, error) {
 	return json.Marshal(d.Snake)
+}
+
+// JSONSchemaAlias reflects the descriptor as the name string it is written as
+func (SchemaDescriptor) JSONSchemaAlias() any {
+	return ""
 }
 
 // UnmarshalJSON deserializes a descriptor from any known name variation. An empty string
@@ -271,7 +278,7 @@ type TargetSelector struct {
 	Schema SchemaDescriptor `json:"schema"`
 	// SourceSchema is the schema of the source entity in SourceContext; when set, SelectTargets binds
 	// "source" as that schema's native projection type so source-aware expressions resolve typed fields
-	SourceSchema SchemaDescriptor `json:"source_schema,omitempty"`
+	SourceSchema SchemaDescriptor `json:"source_schema,omitzero" jsonschema:"-"`
 	// KeyMatch, when set, resolves candidates with an indexed key query before any Expression filtering
 	KeyMatch *KeyMatch `json:"key_match,omitempty"`
 	// Unique reports whether the edge this selector resolves for sets a single target
@@ -281,7 +288,7 @@ type TargetSelector struct {
 	// ExcludeIDs is a list of entity IDs to exclude from the result set
 	ExcludeIDs []string `json:"exclude_ids,omitempty"`
 	// SourceContext is optional JSON data for the source entity, exposed as "source" in CEL expressions
-	SourceContext json.RawMessage `json:"source_context,omitempty"`
+	SourceContext json.RawMessage `json:"source_context,omitempty" jsonschema:"-"`
 }
 
 // LinkSpec describes one edge-linking operation: the named edge to link over and a target selector
